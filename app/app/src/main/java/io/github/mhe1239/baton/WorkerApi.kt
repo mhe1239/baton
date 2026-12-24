@@ -122,7 +122,7 @@ class WorkerApi(private val pc: Pc, private val open: (URL) -> URLConnection) : 
             val arr = o.getJSONArray("turns")
             (0 until arr.length()).map { i ->
                 val t = arr.getJSONObject(i)
-                Turn(t.getString("user"), t.getString("assistant"))
+                Turn(t.getString("user"), t.getString("assistant"), t.optString("id"))
             }
         }
     }
@@ -148,7 +148,7 @@ class WorkerApi(private val pc: Pc, private val open: (URL) -> URLConnection) : 
         return try {
             parse {
                 if (o.getBoolean("ok")) {
-                    Submit.Started(o.getString("job_id"))
+                    Submit.Started(o.getString("job_id"), o.optString("after"))
                 } else {
                     Submit.Rejected(o.getString("output"), o.optBoolean("busy", false))
                 }

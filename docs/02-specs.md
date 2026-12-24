@@ -43,12 +43,13 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - job은 worker 메모리에만 둔다. worker가 재시작돼 job을 잃어도 대화는 세션 기록에 남으므로 지난 대화 3쌍으로 볼 수 있다.
 
 ## worker 추가 API (2단계)
-- `POST /jobs`: `/run`과 같은 요청을 job으로 실행한다. 잠금에 걸리면 바로 `busy`를 돌려준다. 잠금은 job이 끝날 때 푼다.
+- `POST /jobs`: `/run`과 같은 요청을 job으로 실행한다. 잠금에 걸리면 바로 `busy`를 돌려준다. 잠금은 job이 끝날 때 푼다. 응답의 `after`는 실행 직전 그 세션의 마지막 질문 ID다 (새 세션이거나 모르면 빈 값).
 - `GET /jobs/{id}`: job 상태와 결과.
 - 기존 동기 `/run`은 Telegram 봇이 3단계까지 쓰므로 그대로 둔다.
 - `/worktrees`: 프로젝트 폴더에서 `git worktree list --porcelain`. `ROOT` 안의 워크트리만 돌려준다 (`/run`이 `ROOT` 밖을 거절하므로).
 - `/projects`: 워크트리는 메인 저장소 하나로 묶어 돌려준다 (워크트리가 프로젝트 목록에 따로 뜨지 않게). 세션이 한 번도 없는 폴더는 지금처럼 나오지 않는다.
-- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 `messages` (위 표). 답은 assistant 메시지의 마지막 text 블록.
+- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 `messages` (위 표). 답은 assistant 메시지의 마지막 text 블록. 각 쌍의 `id`는 질문의 기록 ID다 (claude는 줄의 `uuid`, jcode는 메시지의 `id`, 없으면 빈 값).
+- 앱은 `after`를 진행 중 job과 함께 저장한다. 기록의 마지막 질문이 보낸 문장과 같아도 ID가 `after`와 같으면 이전 질문으로 본다. ID를 모르면 문장만 비교한다.
 - `/sessions`: 항목에 마지막 메시지 미리보기를 더한다. 앱은 `limit=3`으로 부른다.
 
 ## 접속

@@ -88,6 +88,16 @@ class WorkerApiTest {
         assertEquals("jcode", j.getString("agent"))
     }
 
+    @Test fun submitTakesLastQuestionId() = runBlocking {
+        val r = api(200, """{"ok":true,"job_id":"j1","after":"m1"}""").submit("p", "c", "s", Agent.claude)
+        assertEquals(Submit.Started("j1", "m1"), r)
+    }
+
+    @Test fun historyTakesIds() = runBlocking {
+        val r = api(200, """{"turns":[{"user":"q","assistant":"a","id":"m1"}]}""").history("c", "i", Agent.claude)
+        assertEquals(listOf(Turn("q", "a", "m1")), r)
+    }
+
     @Test fun submitBusy() = runBlocking {
         val r = api(200, """{"ok":false,"busy":true,"output":"이 세션은 이미 실행 중입니다","session_id":null}""")
             .submit("p", "c", "new", Agent.claude)

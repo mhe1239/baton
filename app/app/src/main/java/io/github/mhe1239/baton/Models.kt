@@ -6,11 +6,13 @@ enum class Agent { claude, jcode }
 data class Pc(val name: String, val url: String, val token: String)
 data class Worktree(val path: String, val branch: String)
 data class Session(val id: String, val mtime: String, val title: String, val preview: String)
-data class Turn(val user: String, val assistant: String)
+/** id: 기록에 있는 질문의 ID. 앱이 만든 줄이거나 모르면 빈 값 */
+data class Turn(val user: String, val assistant: String, val id: String = "")
 data class RunResult(val ok: Boolean, val output: String, val sessionId: String?)
 
 sealed interface Submit {
-    data class Started(val jobId: String) : Submit
+    /** after: 실행 직전 그 세션의 마지막 질문 ID. 모르면 빈 값 */
+    data class Started(val jobId: String, val after: String = "") : Submit
     data class Rejected(val message: String, val busy: Boolean) : Submit
 }
 

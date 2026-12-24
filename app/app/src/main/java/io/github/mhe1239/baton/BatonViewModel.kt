@@ -324,7 +324,7 @@ class BatonViewModel(
                 val cur = _state.value
                 var ns = cur.saved
                 if (ns.pcs.any { it.name == target.pc }) {
-                    ns = ns.copy(pending = ns.pending + Pending(r.jobId, target, prompt))
+                    ns = ns.copy(pending = ns.pending + Pending(r.jobId, target, prompt, r.after))
                 }
                 val key = chatKey(target)
                 if (ns.drafts[key]?.trim() == prompt.trim()) ns = ns.withDraft(key, "")
@@ -521,12 +521,12 @@ class BatonViewModel(
         }
     }
 
-    private fun applyResult(turns: List<Turn>, prompt: String, output: String): List<Turn> {
+    private fun applyResult(turns: List<Turn>, p: Pending, output: String): List<Turn> {
         val last = turns.lastOrNull()
-        return if (last != null && samePrompt(last.user, prompt)) {
+        return if (last != null && isPendingTurn(last, p)) {
             turns.dropLast(1) + last.copy(assistant = output)
         } else {
-            turns + Turn(prompt, output)
+            turns + Turn(p.prompt, output)
         }
     }
 
@@ -539,7 +539,7 @@ class BatonViewModel(
         save(ns)
         val cur = st.copy(saved = ns)
         if (sameChat(cur.target, p.target)) {
-            emit(cur.copy(target = newTarget, turns = applyResult(cur.turns, p.prompt, result.output)))
+            emit(cur.copy(target = newTarget, turns = applyResult(cur.turns, p, result.output)))
             if (historyLoadTarget?.let { sameChat(it, p.target) } == true) loadHistory(newTarget)
         } else {
             emit(cur)

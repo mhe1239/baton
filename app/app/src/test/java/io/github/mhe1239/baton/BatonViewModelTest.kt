@@ -266,6 +266,35 @@ class BatonViewModelTest {
         assertEquals(listOf(Turn("a\r\nb", "")), vm.state.value.turns)
     }
 
+    @Test fun repeatedPromptReopenedWhileRunning() {
+        val old = Turn("go on", "old", "m1")
+        w.history = { listOf(old) }
+        w.submit = { Submit.Started("j1", "m1") }
+        run { vm ->
+            vm.toSessions(); vm.open("s1")
+            vm.send("go on"); vm.until("pending") { it.saved.pending.size == 1 }
+            vm.onBackground()
+        }
+        run { vm -> // 앱을 다시 열었다
+            vm.until("both") { it.turns == listOf(old, Turn("go on", "")) && it.running && !it.loading }
+            w.job = { done("new", "s1") }
+            vm.until("answer") { it.turns == listOf(old, Turn("go on", "new")) && !it.running }
+        }
+    }
+
+    @Test fun repeatedPromptRefreshedBeforeAcceptedKeepsOldAnswer() = run { vm ->
+        val old = Turn("go on", "old", "m1")
+        w.history = { listOf(old) }
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Started("j1", "m1") }
+        w.job = { done("new", "s1") }
+        vm.send("go on")
+        vm.refresh(); vm.until("refreshed") { !it.loading }
+        gate.complete(Unit)
+        vm.until("answer") { it.turns == listOf(old, Turn("go on", "new")) && !it.running }
+    }
+
     @Test fun lostNewSessionStops() = run { vm ->
         vm.toSessions(); vm.open(null)
         w.job = { JobState.Lost }
