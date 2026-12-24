@@ -1,0 +1,13 @@
+import os
+
+import pytest
+
+os.environ.setdefault("SECRET_TOKEN", "test")  # worker import 전에 필요
+
+import worker
+
+
+@pytest.fixture(autouse=True)
+def _isolate_jcode(tmp_path, monkeypatch):
+    """실제 ~/.jcode/sessions를 읽지 않게: 테스트마다 빈 폴더로."""
+    monkeypatch.setattr(worker, "JCODE_DIR", tmp_path / "jcode-sessions", raising=False)

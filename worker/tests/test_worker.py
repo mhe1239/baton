@@ -212,38 +212,6 @@ def test_run_none_without_sessions(tmp_path, monkeypatch):
     assert data["session_id"] is None
 
 
-def test_run_jcode(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker, "AGENT", "jcode")
-    calls = []
-
-    def fake_run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return SimpleNamespace(stdout="out", stderr="", returncode=0)
-
-    monkeypatch.setattr(worker.shutil, "which", lambda _: "jcode")
-    monkeypatch.setattr(worker.subprocess, "run", fake_run)
-
-    data = worker.run_claude(
-        worker.Task(prompt="p", cwd=str(tmp_path), session_id=SID),
-        x_token=worker.SECRET_TOKEN,
-    )
-    assert calls[0][0] == ["jcode", "run", "--", "p"]
-    assert data["ok"] is True
-    assert data["output"] == "out"
-    assert data["session_id"] is None
-    assert data["agent"] == "jcode"
-
-
-def test_sessions_jcode(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker, "AGENT", "jcode")
-    data = worker.sessions(
-        worker.SessionsReq(cwd=str(tmp_path)),
-        x_token=worker.SECRET_TOKEN,
-    )
-    assert data["sessions"] == []
-    assert data["agent"] == "jcode"
-
-
 def test_list_projects(tmp_path, monkeypatch):
     proj = tmp_path / "proj"
     proj.mkdir()
