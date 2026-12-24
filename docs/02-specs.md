@@ -54,7 +54,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 기존 동기 `/run`은 Telegram 봇이 3단계까지 쓰므로 그대로 둔다.
 - `/worktrees`: 프로젝트 폴더에서 `git worktree list --porcelain`. `ROOT` 안의 워크트리만 돌려준다 (`/run`이 `ROOT` 밖을 거절하므로).
 - `/projects`: 워크트리는 메인 저장소 하나로 묶어 돌려준다 (워크트리가 프로젝트 목록에 따로 뜨지 않게). 세션이 한 번도 없는 폴더는 지금처럼 나오지 않는다.
-- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 `messages` (위 표). 답은 assistant 메시지의 마지막 text 블록. 각 쌍의 `id`는 질문의 기록 ID다 (claude는 줄의 `uuid`, jcode는 메시지의 `id`, 없으면 빈 값).
+- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 `messages` (위 표). 답은 assistant 메시지의 마지막 text 블록. 각 쌍의 `id`는 질문의 기록 ID다 (claude는 줄의 `uuid`, jcode는 메시지의 `id`, 없으면 빈 값). claude에서 Claude Code가 넣은 글(`isMeta`, `isCompactSummary`, `<system-reminder>` 등)은 질문이 아니다. 스킬 명령은 `/이름 인자`로, 붙여넣은 글은 태그를 빼고 보인다.
 - 앱은 `after`를 진행 중 job과 함께 저장한다. 기록의 마지막 질문이 보낸 문장과 같아도 ID가 `after`와 같으면 이전 질문으로 본다. ID를 모르면 문장만 비교한다.
 - `/sessions`: 항목에 마지막 메시지 미리보기를 더한다. 앱은 `limit=3`으로 부른다.
 
