@@ -168,4 +168,19 @@ class WorkerApiTest {
         val j = JSONObject(seen.single().third)
         assertTrue(j.getString("session_id") == "i" && j.getString("agent") == "jcode" && j.getString("cwd") == "c")
     }
+
+    @Test fun submitBadResponseAfterDeliveryIsUnknown() {
+        for ((code, body) in listOf(500 to "boom", 502 to "", 200 to "<html>", 200 to "{}")) {
+            val api = api(code, body)
+            assertThrows("$code $body", UnknownDelivery::class.java) { runBlocking { api.submit("p", "c", "new", Agent.claude) } }
+            server?.close()
+        }
+    }
+
+    @Test fun tokenThatCannotBeAHeaderIsAuthError() {
+        for (bad in listOf("a\nb", "토큰", "")) {
+            val e = assertThrows(AuthException::class.java) { runBlocking { WorkerApi(Pc("p", "http://127.0.0.1:1", bad)).projects() } }
+            assertFalse(bad.isNotEmpty() && e.toString().contains(bad))
+        }
+    }
 }

@@ -301,4 +301,91 @@ class BatonViewModelTest {
             assertEquals("p1", vm.state.value.pc!!.name)
         }
     }
+
+    @Test fun refreshDuringSubmitKeepsPrompt() = run { vm ->
+        vm.toSessions(); vm.open(null)
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Started("j1") }
+        w.job = { done("answer") }
+        vm.send("q"); delay(5)
+        vm.refresh()
+        vm.until("prompt kept") { !it.loading && it.turns == listOf(Turn("q", "")) && it.running }
+        gate.complete(Unit)
+        vm.until("answer") { it.turns == listOf(Turn("q", "answer")) && !it.running }
+    }
+
+    @Test fun reopenDuringSubmitDoesNotOverwriteOldAnswer() = run { vm ->
+        w.history = { listOf(Turn("old q", "old a")) }
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Started("j1") }
+        w.job = { done("new a", "s1") }
+        vm.send("new q"); delay(5)
+        vm.back(); vm.until("list") { !it.loading }
+        vm.open("s1")
+        assertEquals(listOf(Turn("old q", "old a"), Turn("new q", "")), vm.state.value.turns)
+        gate.complete(Unit)
+        vm.until("answer") { it.turns == listOf(Turn("old q", "old a"), Turn("new q", "new a")) && !it.running }
+    }
+
+    @Test fun answerIsShownEvenWhenHistoryFailed() {
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q")))
+        w.history = { throw IOException("x") }
+        val gate = CompletableDeferred<Unit>()
+        w.job = { gate.await(); done("a", "s1") }
+        run { vm ->
+            vm.until("gave up") { it.message != null && !it.loading }
+            gate.complete(Unit)
+            vm.until("answer") { it.turns == listOf(Turn("q", "a")) }
+        }
+    }
+
+    @Test fun rejectedAfterReopenRemovesPrompt() = run { vm ->
+        w.history = { listOf(Turn("old q", "old a")) }
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Rejected("no", false) }
+        vm.send("new q"); delay(5)
+        vm.refresh(); vm.until("reloaded") { !it.loading }
+        gate.complete(Unit)
+        vm.until("removed") { it.turns == listOf(Turn("old q", "old a")) && !it.running }
+    }
+
+    @Test fun settingsDuringLoadReloadsOnBack() {
+        val gate = CompletableDeferred<Unit>()
+        w.projects = { if (w.projectCalls == 1) gate.await(); listOf(P) to Agent.jcode }
+        run { vm ->
+            delay(5)
+            vm.openSettings()
+            assertTrue(vm.back())
+            vm.until("projects") { it.screen == Screen.Projects && it.projects == listOf(P) && !it.loading }
+        }
+    }
+
+    @Test fun pcRemovedDuringSubmitLeavesNoPending() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Started("j1") }
+        vm.send("q"); delay(5)
+        vm.savePcs(listOf(Pc("p1", "http://100.64.0.2:8090", "t")))
+        gate.complete(Unit)
+        delay(20)
+        assertTrue(saved.pending.isEmpty())
+        assertFalse(vm.state.value.running)
+    }
+
+    @Test fun lastFollowsNewIdAfterTitleChange() {
+        val t = Target("note", P, P, Agent.jcode, "s1", "old title")
+        saved = SavedState(pcs = listOf(pc), pending = listOf(Pending("j1", t, "q")))
+        val gate = CompletableDeferred<Unit>()
+        w.job = { gate.await(); done("a", "s1b") }
+        run { vm ->
+            vm.toSessions(); vm.open("s1")
+            gate.complete(Unit)
+            vm.until("answer") { it.saved.pending.isEmpty() }
+            assertEquals("s1b", saved.last!!.sessionId)
+            assertEquals("s1b", vm.state.value.target!!.sessionId)
+        }
+    }
 }
