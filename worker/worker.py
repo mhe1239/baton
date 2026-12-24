@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -301,6 +302,33 @@ class Task(BaseModel):
     session_id: str | None = None
     agent: Literal["claude", "jcode"] | None = None
 
+def _acquire(task: Task, agent: str, work_dir: str) -> tuple[Task, list, dict | None]:
+    held = []
+    if task.session_id in (None, "new"):
+        # 폴더 잠금: "new"가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받지 않게
+        lock = try_lock(f"{agent}:dir:{os.path.normcase(str(Path(work_dir).resolve()))}")
+        if lock is None:
+            return task, held, {"ok": False, "output": "이 폴더에서 이미 실행 중입니다", "cwd": work_dir, "session_id": None, "agent": agent, "busy": True}
+        held.append(lock)
+    if task.session_id is None:  # 기본: 그 폴더의 최근 세션에 이어가기
+        try:
+            latest = (list_jcode_sessions if agent == "jcode" else list_sessions)(work_dir, 1)
+        except BaseException:
+            for held_lock in held:
+                held_lock.release()
+            raise
+        task = task.model_copy(update={"session_id": latest[0]["id"] if latest else "new"})
+    sid = task.session_id
+    if sid != "new" and (SID_RE.fullmatch(sid) or JCODE_SID_RE.fullmatch(sid)):  # 잘못된 ID는 _run이 거절
+        lock = try_lock(f"{agent}:{sid}")
+        if lock is None:
+            for held_lock in held:
+                held_lock.release()
+            return task, [], {"ok": False, "output": "이 세션은 이미 실행 중입니다", "cwd": work_dir, "session_id": sid, "agent": agent, "busy": True}
+        held.append(lock)
+    return task, held, None
+
+
 @app.post("/run")
 def run_claude(task: Task, x_token: str = Header(default="")):
     if x_token != SECRET_TOKEN:
@@ -310,27 +338,73 @@ def run_claude(task: Task, x_token: str = Header(default="")):
     agent = task.agent or AGENT
     if not inside_root(work_dir):
         return {"ok": False, "output": "허용된 작업 폴더가 아님", "cwd": work_dir, "session_id": None, "agent": agent}
-    held = []
+    task, held, busy = _acquire(task, agent, work_dir)
+    if busy is not None:
+        return busy
     try:
-        if task.session_id in (None, "new"):
-            # 폴더 잠금: "new"가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받지 않게
-            lock = try_lock(f"{agent}:dir:{os.path.normcase(str(Path(work_dir).resolve()))}")
-            if lock is None:
-                return {"ok": False, "output": "이 폴더에서 이미 실행 중입니다", "cwd": work_dir, "session_id": None, "agent": agent, "busy": True}
-            held.append(lock)
-        if task.session_id is None:  # 기본: 그 폴더의 최근 세션에 이어가기
-            latest = (list_jcode_sessions if agent == "jcode" else list_sessions)(work_dir, 1)
-            task = task.model_copy(update={"session_id": latest[0]["id"] if latest else "new"})
-        sid = task.session_id
-        if sid != "new" and (SID_RE.fullmatch(sid) or JCODE_SID_RE.fullmatch(sid)):  # 잘못된 ID는 _run이 거절
-            lock = try_lock(f"{agent}:{sid}")
-            if lock is None:
-                return {"ok": False, "output": "이 세션은 이미 실행 중입니다", "cwd": work_dir, "session_id": sid, "agent": agent, "busy": True}
-            held.append(lock)
         return _run(task, agent, work_dir)
     finally:
         for lock in held:
             lock.release()
+
+
+_jobs: dict[str, dict] = {}
+_jobs_guard = threading.Lock()
+
+
+@app.post("/jobs")
+def create_job(task: Task, x_token: str = Header(default="")):
+    if x_token != SECRET_TOKEN:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    work_dir = task.cwd or DEFAULT_CWD
+    agent = task.agent or AGENT
+    if not inside_root(work_dir):
+        return {"ok": False, "output": "허용된 작업 폴더가 아님", "cwd": work_dir, "session_id": None, "agent": agent}
+    task, held, busy = _acquire(task, agent, work_dir)
+    if busy is not None:
+        return busy
+    job_id = uuid.uuid4().hex
+    with _jobs_guard:
+        while len(_jobs) >= 200:
+            oldest = next((jid for jid, j in _jobs.items() if j["status"] == "done"), None)
+            if oldest is None:
+                break
+            del _jobs[oldest]
+        _jobs[job_id] = {"status": "running", "result": None}
+
+    def worker_thread():
+        try:
+            try:
+                result = _run(task, agent, work_dir)
+            except Exception as e:
+                result = {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": None, "agent": agent}
+            with _jobs_guard:
+                _jobs[job_id]["result"] = result
+                _jobs[job_id]["status"] = "done"
+        finally:
+            for lock in held:
+                lock.release()
+
+    try:
+        threading.Thread(target=worker_thread, daemon=True).start()
+    except BaseException:
+        with _jobs_guard:
+            _jobs.pop(job_id, None)
+        for lock in held:
+            lock.release()
+        raise
+    return {"ok": True, "job_id": job_id}
+
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str, x_token: str = Header(default="")):
+    if x_token != SECRET_TOKEN:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    with _jobs_guard:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        return {"status": job["status"], "result": job["result"]}
 
 
 def run_proc(argv: list[str], input: str | None = None, stdin=None, cwd: str | None = None, timeout: float = 1800):
