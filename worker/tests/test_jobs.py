@@ -1,3 +1,5 @@
+import json
+import re
 import threading
 import time
 
@@ -107,3 +109,44 @@ def test_jobs_keep_at_most_200(tmp_path, monkeypatch):
         _wait_done(d["job_id"])
     assert len(worker._jobs) <= 200
     assert worker.get_job(ids[-1], x_token=TOK)["status"] == "done"
+
+
+def test_job_returns_last_question_id_before_run(tmp_path, monkeypatch):
+    projects = tmp_path / "claude-projects"
+    monkeypatch.setattr(worker, "PROJECTS_DIR", projects)
+    folder = projects / re.sub(r"[^A-Za-z0-9]", "-", str(tmp_path))
+    folder.mkdir(parents=True)
+    f = folder / f"{SID}.jsonl"
+    f.write_text(json.dumps({"type": "user", "uuid": "u1", "message": {"content": "go on"}}) + "\n", encoding="utf-8")
+
+    def run(task, agent, work_dir):  # 실행이 새 질문을 기록한다
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "uuid": "u2", "message": {"content": "go on"}}) + "\n")
+        return {"ok": True}
+
+    monkeypatch.setattr(worker, "_run", run)
+    afters = []
+    for _ in range(2):
+        d = worker.create_job(worker.Task(prompt="go on", cwd=str(tmp_path), session_id=SID, agent="claude"), x_token=TOK)
+        afters.append(d["after"])
+        _wait_done(d["job_id"])
+    assert afters == ["u1", "u2"]
+
+
+def test_jcode_job_returns_last_question_id(tmp_path, monkeypatch):
+    sid = "session_fox_1798106577892_0123456789abcdef"
+    worker.JCODE_DIR.mkdir(parents=True)
+    msg = {"id": "message_7", "role": "user", "content": [{"type": "text", "text": "go on"}]}
+    (worker.JCODE_DIR / f"{sid}.json").write_text(json.dumps({"id": sid, "messages": [msg]}), encoding="utf-8")
+    monkeypatch.setattr(worker, "_run", lambda *a: {"ok": True})
+    d = worker.create_job(worker.Task(prompt="p", cwd=str(tmp_path), session_id=sid, agent="jcode"), x_token=TOK)
+    assert d["after"] == "message_7"
+
+
+def test_job_after_is_blank_without_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "PROJECTS_DIR", tmp_path / "none")
+    monkeypatch.setattr(worker, "_run", lambda *a: {"ok": True})
+    for sid in ("new", SID, "../x"):
+        d = worker.create_job(worker.Task(prompt="p", cwd=str(tmp_path), session_id=sid, agent="claude"), x_token=TOK)
+        assert d["after"] == ""
+        _wait_done(d["job_id"])

@@ -152,6 +152,10 @@ def _session_info(f: Path, titles: dict) -> dict:
     }
 
 
+def _id_of(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
 def claude_history(cwd: str, session_id: str, turns: int = 3) -> list[dict]:
     """Claude Code 세션 파일에서 최근 turns개의 user/assistant 쌍을 오래된 순으로."""
     f = PROJECTS_DIR / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{session_id}.jsonl"
@@ -170,7 +174,7 @@ def claude_history(cwd: str, session_id: str, turns: int = 3) -> list[dict]:
         if obj.get("type") == "user":
             parsed = _text_of(obj)
             if parsed is not None:
-                pairs.append({"user": parsed[1][:4000], "assistant": ""})
+                pairs.append({"user": parsed[1][:4000], "assistant": "", "id": _id_of(obj.get("uuid"))})
             continue
         if obj.get("type") == "assistant" and pairs:
             msg = obj.get("message")
@@ -244,7 +248,7 @@ def _jcode_pairs(messages: list) -> list[dict]:
             continue
         human = _jcode_human_text(msg)
         if human is not None:
-            pairs.append({"user": human[:4000], "assistant": ""})
+            pairs.append({"user": human[:4000], "assistant": "", "id": _id_of(msg.get("id"))})
             continue
         assistant = _jcode_assistant_text(msg)
         if assistant is not None and pairs:
@@ -263,6 +267,16 @@ def jcode_history(session_id: str, turns: int = 3) -> list[dict]:
         return []
     pairs = _jcode_pairs(data["messages"])
     return pairs[-turns:] if turns > 0 else []
+
+
+def last_question_id(agent: str, cwd: str, session_id: str | None) -> str:
+    """세션에 기록된 마지막 질문의 ID. 새 세션이거나 모르면 빈 값."""
+    sid = session_id or ""
+    if agent == "jcode":
+        turns = jcode_history(sid, 1) if JCODE_SID_RE.fullmatch(sid) else []
+    else:
+        turns = claude_history(cwd, sid, 1) if SID_RE.fullmatch(sid) else []
+    return turns[0]["id"] if turns else ""
 
 
 def _jcode_preview(messages: list) -> str:
@@ -591,6 +605,7 @@ def create_job(task: Task, x_token: str = Header(default="")):
                 lock.release()
 
     try:
+        after = last_question_id(agent, work_dir, task.session_id)  # 실행이 새 질문을 기록하기 전에 읽는다
         threading.Thread(target=worker_thread, daemon=True).start()
     except BaseException:
         with _jobs_guard:
@@ -598,7 +613,7 @@ def create_job(task: Task, x_token: str = Header(default="")):
         for lock in held:
             lock.release()
         raise
-    return {"ok": True, "job_id": job_id}
+    return {"ok": True, "job_id": job_id, "after": after}
 
 
 @app.get("/jobs/{job_id}")

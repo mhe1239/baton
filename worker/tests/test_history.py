@@ -55,16 +55,16 @@ def test_history_last_three_pairs(session):
         lines += [U(f"q{i}"), A(f"a{i}")]
     write(lines)
     assert worker.claude_history(cwd, SID) == [
-        {"user": "q3", "assistant": "a3"},
-        {"user": "q4", "assistant": "a4"},
-        {"user": "q5", "assistant": "a5"},
+        {"user": "q3", "assistant": "a3", "id": ""},
+        {"user": "q4", "assistant": "a4", "id": ""},
+        {"user": "q5", "assistant": "a5", "id": ""},
     ]
 
 
 def test_history_takes_last_assistant_text(session):
     cwd, write = session
     write([UB("q1"), A("thinking aloud"), TOOL_USE, TOOL_RESULT, A("final answer")])
-    assert worker.claude_history(cwd, SID) == [{"user": "q1", "assistant": "final answer"}]
+    assert worker.claude_history(cwd, SID) == [{"user": "q1", "assistant": "final answer", "id": ""}]
 
 
 def test_history_skips_system_and_tool_result(session):
@@ -80,8 +80,8 @@ def test_history_skips_system_and_tool_result(session):
         U("q2"),
     ])
     assert worker.claude_history(cwd, SID) == [
-        {"user": "q1", "assistant": "a1"},
-        {"user": "q2", "assistant": ""},
+        {"user": "q1", "assistant": "a1", "id": ""},
+        {"user": "q2", "assistant": "", "id": ""},
     ]
 
 
@@ -98,7 +98,7 @@ def test_history_rejects_bad_id_and_outside_root(session, tmp_path):
     for sid in (SID + "\n", "../x", "new"):
         assert worker.history(worker.HistoryReq(cwd=cwd, session_id=sid), x_token=TOK) == {"turns": []}
     assert worker.history(worker.HistoryReq(cwd=str(tmp_path.parent), session_id=SID), x_token=TOK) == {"turns": []}
-    assert worker.history(worker.HistoryReq(cwd=cwd, session_id=SID), x_token=TOK) == {"turns": [{"user": "q1", "assistant": "a1"}]}
+    assert worker.history(worker.HistoryReq(cwd=cwd, session_id=SID), x_token=TOK) == {"turns": [{"user": "q1", "assistant": "a1", "id": ""}]}
 
 
 def test_history_missing_file_empty(session):
@@ -188,9 +188,9 @@ def test_jcode_history_pairs_and_filters(jsession):
     ])
     req = worker.HistoryReq(cwd=cwd, session_id=JSID, agent="jcode")
     assert worker.history(req, x_token=TOK) == {"turns": [
-        {"user": "q2", "assistant": "a2 final"},
-        {"user": "q3", "assistant": "a3"},
-        {"user": "q4", "assistant": ""},
+        {"user": "q2", "assistant": "a2 final", "id": "message_1"},
+        {"user": "q3", "assistant": "a3", "id": "message_1"},
+        {"user": "q4", "assistant": "", "id": "message_1"},
     ]}
 
 
@@ -218,3 +218,17 @@ def test_jcode_session_preview(jsession):
     write([jm("user", T("only\nquestion"))])
     s = worker.sessions(worker.SessionsReq(cwd=cwd, agent="jcode"), x_token=TOK)["sessions"][0]
     assert s["preview"] == "only question"
+
+
+# 같은 문장 구분: 질문마다 기록의 ID를 준다
+
+def test_history_question_ids(session):
+    cwd, write = session
+    write([{**U("go on"), "uuid": "u1"}, {**A("a1"), "uuid": "a1"}, {**TOOL_RESULT, "uuid": "t1"}, {**U("go on"), "uuid": "u2"}])
+    assert [t["id"] for t in worker.claude_history(cwd, SID)] == ["u1", "u2"]
+
+
+def test_history_id_not_a_string_is_blank(session):
+    cwd, write = session
+    write([{**U("q1"), "uuid": 3}])
+    assert worker.claude_history(cwd, SID)[0]["id"] == ""
