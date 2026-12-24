@@ -130,8 +130,15 @@ fun savedStateFrom(json: String, tokens: Map<String, String>): SavedState {
     }
 }
 
+/** 기록의 질문은 줄바꿈이 \r\n일 수 있고, worker가 그 상태에서 코드포인트 4000자로 자른다. */
+fun samePrompt(recorded: String, prompt: String): Boolean {
+    val r = recorded.replace("\r", "")
+    val p = prompt.replace("\r", "")
+    return r == p || (recorded.codePointCount(0, recorded.length) == 4000 && p.startsWith(r))
+}
+
 fun withPending(history: List<Turn>, pending: Pending?): List<Turn> {
     if (pending == null) return history
-    if (history.lastOrNull()?.user == pending.prompt.take(4000)) return history
+    if (history.lastOrNull()?.let { samePrompt(it.user, pending.prompt) } == true) return history
     return history + Turn(pending.prompt, "")
 }

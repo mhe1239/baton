@@ -29,6 +29,29 @@ class ChatTest {
         assertEquals(1, withPending(listOf(Turn(long.take(4000), "")), pending(long)).size)
     }
 
+    // worker가 기록을 자르는 방식: \r\n으로 바뀐 뒤 코드포인트 4000자
+    private fun recorded(prompt: String): String {
+        val r = prompt.replace("\n", "\r\n")
+        return if (r.codePointCount(0, r.length) <= 4000) r else r.substring(0, r.offsetByCodePoints(0, 4000))
+    }
+
+    @Test fun crlfPromptMatches() {
+        val prompts = listOf(
+            "a\nb",
+            "줄 하나\n".repeat(700), // 4000자를 넘는 것은 \r\n 기록뿐이다
+            "x".repeat(3999) + "\n" + "y".repeat(10), // \r과 \n 사이에서 잘린다
+            "😀\n".repeat(3000), // worker는 코드포인트로 센다
+        )
+        for (p in prompts) {
+            val h = listOf(Turn(recorded(p), ""))
+            assertEquals(h, withPending(h, pending(p)))
+        }
+    }
+
+    @Test fun shortPrefixIsAnotherPrompt() {
+        assertEquals(2, withPending(listOf(Turn("a\r\nb", "x")), pending("a\nb\nc")).size)
+    }
+
     @Test fun agentKeyIsPerPcAndProject() {
         assertEquals(3, setOf(agentKey("a", "C:\\x"), agentKey("b", "C:\\x"), agentKey("a", "C:\\y")).size)
     }

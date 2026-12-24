@@ -242,6 +242,30 @@ class BatonViewModelTest {
         assertEquals(listOf(Turn("old q", "old a"), Turn("q", "")), vm.state.value.turns)
     }
 
+    @Test fun crlfHistoryShowsPromptOnceAndTakesResult() {
+        for (prompt in listOf("a\nb", "줄 하나\n".repeat(700))) {
+            val recorded = prompt.replace("\n", "\r\n").take(4000)
+            val t = Target("note", P, P, Agent.claude, "s1", "one")
+            saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, prompt)))
+            w.history = { listOf(Turn(recorded, "")) }
+            w.job = { JobState.Running }
+            run { vm ->
+                vm.until("one question") { it.turns == listOf(Turn(recorded, "")) && it.running && !it.loading }
+                w.job = { done("answer", "s1") }
+                vm.until("answer") { it.turns == listOf(Turn(recorded, "answer")) && !it.running }
+            }
+        }
+    }
+
+    @Test fun lostJobShowsCrlfPromptOnce() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.history = { listOf(Turn("a\r\nb", "")) }
+        w.job = { JobState.Lost }
+        vm.send("a\nb")
+        vm.until("lost") { it.message != null && !it.running && !it.loading }
+        assertEquals(listOf(Turn("a\r\nb", "")), vm.state.value.turns)
+    }
+
     @Test fun lostNewSessionStops() = run { vm ->
         vm.toSessions(); vm.open(null)
         w.job = { JobState.Lost }

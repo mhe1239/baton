@@ -523,7 +523,7 @@ class BatonViewModel(
 
     private fun applyResult(turns: List<Turn>, prompt: String, output: String): List<Turn> {
         val last = turns.lastOrNull()
-        return if (last != null && (last.user == prompt.take(4000) || last.user == prompt)) {
+        return if (last != null && samePrompt(last.user, prompt)) {
             turns.dropLast(1) + last.copy(assistant = output)
         } else {
             turns + Turn(prompt, output)
