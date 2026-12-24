@@ -244,3 +244,11 @@ def test_inserted_user_lines_are_not_questions(session):
     assert worker.claude_history(cwd, SID) == [{"user": "real question", "assistant": "", "id": "u1"}]
     s = worker.list_sessions(cwd)[0]
     assert (s["title"], s["preview"]) == ("real question", "real question")
+
+
+def test_unicode_line_separators_do_not_split_records(session):
+    cwd, write = session
+    text = "a\u2028b\u2029c\u0085d"
+    write([json.dumps(o, ensure_ascii=False) for o in (U(text), A(text))])
+    assert worker.claude_history(cwd, SID) == [{"user": text, "assistant": text, "id": ""}]
+    assert worker.list_sessions(cwd)[0]["preview"] == text

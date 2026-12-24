@@ -136,7 +136,7 @@ def _session_info(f: Path, titles: dict) -> dict:
     cwd = ""
     preview = ""
     try:
-        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = f.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
         lines = []
     for line in lines:
@@ -175,7 +175,7 @@ def claude_history(cwd: str, session_id: str, turns: int = 3) -> list[dict]:
     """Claude Code 세션 파일에서 최근 turns개의 user/assistant 쌍을 오래된 순으로."""
     f = PROJECTS_DIR / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{session_id}.jsonl"
     try:
-        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = f.read_text(encoding="utf-8", errors="replace").split("\n")
     except OSError:
         return []
     pairs: list[dict] = []
@@ -335,7 +335,7 @@ def context_tokens(agent: str, cwd: str, session_id: str | None) -> int:
         if not SID_RE.fullmatch(sid):
             return 0
         f = PROJECTS_DIR / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{sid}.jsonl"
-        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in f.read_text(encoding="utf-8", errors="replace").split("\n"):
             try:
                 obj = json.loads(line)
             except ValueError:

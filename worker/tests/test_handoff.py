@@ -61,6 +61,14 @@ def test_claude_context_tokens(tmp_path, monkeypatch):
     assert worker.context_tokens("claude", str(tmp_path), SID) == 120
 
 
+def test_context_tokens_with_unicode_line_separator(tmp_path, monkeypatch):
+    _claude(tmp_path, monkeypatch, [])
+    row = _assistant(120)
+    row["message"]["content"][0]["text"] = "a\u2028b"
+    next(worker.PROJECTS_DIR.glob("*/*.jsonl")).write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+    assert worker.context_tokens("claude", str(tmp_path), SID) == 120
+
+
 def test_compacted_session_counts_only_later_usage(tmp_path, monkeypatch):
     boundary = {"type": "system", "subtype": "compact_boundary"}
     _claude(tmp_path, monkeypatch, [_assistant(120), boundary])
