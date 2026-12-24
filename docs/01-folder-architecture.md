@@ -1,14 +1,23 @@
 # 01. 폴더 구조
 
-1단계(worker)까지 구현됐다.
+2단계(worker 확장, 안드로이드 앱)까지 구현됐다.
 
 ```
 baton/
 ├─ AGENTS.md, CLAUDE.md   작업 규약
 ├─ worker/                PC마다 실행하는 FastAPI 서버 (:8090)
-│  ├─ worker.py           /ls /projects /sessions /run, claude·jcode 실행
+│  ├─ worker.py           /ls /projects /worktrees /sessions /history /run /jobs, claude·jcode 실행
 │  ├─ requirements.txt
 │  └─ tests/              pytest (conftest가 ROOT·jcode 폴더를 tmp로 격리)
+├─ app/                   안드로이드 앱 (Kotlin, Compose). Gradle 루트이고 모듈은 app/app/
+│  └─ app/src/
+│     ├─ main/java/io/github/mhe1239/baton/
+│     │  ├─ MainActivity.kt, Screens.kt   화면
+│     │  ├─ BatonViewModel.kt             화면 상태, 전송, job 조회
+│     │  ├─ State.kt, Store.kt            저장할 상태와 저장소 (토큰은 암호화)
+│     │  ├─ WorkerApi.kt, Models.kt       worker 호출과 자료형
+│     │  └─ Address.kt, VpnSwitch.kt      주소 검사, Tailscale 전환
+│     └─ test/                            JVM 단위 테스트
 └─ docs/
    ├─ 01-folder-architecture.md   폴더 구조 (이 문서)
    ├─ 02-specs.md                 명세: 구조, 에이전트별 차이, 보안
@@ -17,4 +26,4 @@ baton/
    └─ reports/                    작업 보고서 (_template.md)
 ```
 
-2단계에서 `app/`(안드로이드 앱, Kotlin)을 추가하고 이 문서를 갱신한다. Hub는 두지 않는다.
+Hub는 두지 않는다.
