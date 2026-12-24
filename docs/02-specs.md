@@ -48,7 +48,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 기존 동기 `/run`은 Telegram 봇이 3단계까지 쓰므로 그대로 둔다.
 - `/worktrees`: 프로젝트 폴더에서 `git worktree list --porcelain`. `ROOT` 안의 워크트리만 돌려준다 (`/run`이 `ROOT` 밖을 거절하므로).
 - `/projects`: 워크트리는 메인 저장소 하나로 묶어 돌려준다 (워크트리가 프로젝트 목록에 따로 뜨지 않게). 세션이 한 번도 없는 폴더는 지금처럼 나오지 않는다.
-- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 메시지 (형식은 note PC에서 확인 후 확정).
+- `/history`: 세션 하나의 지난 대화 마지막 3쌍. claude는 jsonl의 `user`/`assistant` 텍스트 블록, jcode는 세션 JSON의 `messages` (위 표). 답은 assistant 메시지의 마지막 text 블록.
 - `/sessions`: 항목에 마지막 메시지 미리보기를 더한다. 앱은 `limit=3`으로 부른다.
 
 ## 접속
@@ -69,6 +69,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 | 세션 목록 | `~/.claude/projects/<경로 인코딩>/*.jsonl` + 데스크톱 앱 제목 | `~/.jcode/sessions/*.json`(`.bak`, `.journal.jsonl` 제외)을 `working_dir`로 거르고 `updated_at` 내림차순, 제목은 `title` |
 | 없는 세션 | 오류 → "세션을 찾을 수 없음" | 종료 코드 1, `No session found matching` |
 | 프롬프트 길이 | stdin이라 제한 없음 | 인자 전달: 30,000자 초과는 거절 (40,000자에서 WinError 206) |
+| 지난 대화 | jsonl의 `user`/`assistant` 줄 | 세션 JSON `messages[]` (`role`, `content` 블록). `display_role: "system"`과 `tool_result`가 든 user 메시지는 사람 입력이 아님 |
 | 권한 | 프로젝트 설정의 permissions | 승인 단계 없음. `--tools`/`--disabled-tools`로만 제한 가능 |
 
 - 세션 ID는 실행 전에 에이전트별 정규식으로 검사한다. jcode: `^session_[a-z]+_\d+_[0-9a-f]{16}$` (실제 세션 14개로 확인, 파일명 = JSON의 `id`)

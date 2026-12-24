@@ -210,6 +210,76 @@ def list_all_sessions(limit: int = 15) -> list[dict]:
             break
     return out
 
+def _jcode_human_text(msg: dict) -> str | None:
+    if msg.get("role") != "user" or msg.get("display_role") == "system":
+        return None
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return None
+    if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return None
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
+            return None if b["text"].lstrip().startswith("<") else b["text"]
+    return None
+
+
+def _jcode_assistant_text(msg: dict) -> str | None:
+    if msg.get("role") != "assistant":
+        return None
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return None
+    text = None
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
+            text = b["text"]
+    return text
+
+
+def _jcode_pairs(messages: list) -> list[dict]:
+    pairs: list[dict] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        human = _jcode_human_text(msg)
+        if human is not None:
+            pairs.append({"user": human[:4000], "assistant": ""})
+            continue
+        assistant = _jcode_assistant_text(msg)
+        if assistant is not None and pairs:
+            pairs[-1]["assistant"] = assistant[:4000]
+    return pairs
+
+
+def jcode_history(session_id: str, turns: int = 3) -> list[dict]:
+    """jcode 세션 파일에서 최근 turns개의 user/assistant 쌍을 오래된 순으로."""
+    try:
+        with (JCODE_DIR / f"{session_id}.json").open(encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+        return []
+    pairs = _jcode_pairs(data["messages"])
+    return pairs[-turns:] if turns > 0 else []
+
+
+def _jcode_preview(messages: list) -> str:
+    text = ""
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        human = _jcode_human_text(msg)
+        if human is not None:
+            text = human
+            continue
+        assistant = _jcode_assistant_text(msg)
+        if assistant is not None:
+            text = assistant
+    return text.replace("\r", " ").replace("\n", " ").strip()[:80]
+
+
 def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
     """jcode 세션 목록: 최신 파일 mtime 순으로 읽어 updated_at 내림차순으로 반환."""
     files = []
@@ -244,13 +314,15 @@ def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
             dt = datetime.fromtimestamp(file_mtime)
         title = data.get("title") if isinstance(data.get("title"), str) else ""
         title = title.replace("\r", " ").replace("\n", " ").strip()[:60]
+        messages = data.get("messages")
+        preview = _jcode_preview(messages if isinstance(messages, list) else [])
         kept.append((updated_at, {
             "id": data["id"],
             "mtime": dt.strftime("%m-%d %H:%M"),
             "title": title or "(제목 없음)",
             "app": False,
             "cwd": working_dir,
-            "preview": "",
+            "preview": preview,
         }))
         last_mtime = file_mtime
     kept.sort(key=lambda x: x[0], reverse=True)
@@ -371,7 +443,13 @@ def history(b: HistoryReq, x_token: str = Header(default="")):
     if x_token != SECRET_TOKEN:
         raise HTTPException(status_code=403, detail="Unauthorized")
     agent = b.agent or AGENT
-    if not inside_root(b.cwd) or agent == "jcode" or not SID_RE.fullmatch(b.session_id):
+    if not inside_root(b.cwd):
+        return {"turns": []}
+    if agent == "jcode":
+        if not JCODE_SID_RE.fullmatch(b.session_id):
+            return {"turns": []}
+        return {"turns": jcode_history(b.session_id)}
+    if not SID_RE.fullmatch(b.session_id):
         return {"turns": []}
     return {"turns": claude_history(b.cwd, b.session_id)}
 
