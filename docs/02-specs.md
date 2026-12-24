@@ -55,7 +55,8 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 1안: Tailscale. 앱이 화면에 올라오면 Tailscale 앱에 `com.tailscale.ipn.CONNECT_VPN` broadcast(대상 `com.tailscale.ipn/.IPNReceiver`)를 보낸다. 안드로이드는 VPN을 하나만 켜므로 쓰던 VPN은 끊긴다.
   - 사용자가 직접 만든 VPN 앱: baton 앱이 내려갈 때 그 앱에 다시 켜는 broadcast를 보낸다 (action은 설정에서 입력, 그 앱에 수신 기능이 있어야 함).
   - Proton VPN: 공개된 자동화 방법이 없어 사용자가 직접 다시 켠다.
-  - 이 intent는 공식 문서에 없다. 실기에서 동작하지 않으면 2안으로 간다.
+  - 실기 확인(S23, One UI 8.5, Tailscale 1.106.7, adb로 전송): broadcast만으로 4초 안에 연결된다. Tailscale을 강제 종료한 뒤에도 `FLAG_INCLUDE_STOPPED_PACKAGES`를 붙이면 연결된다. `DISCONNECT_VPN`도 동작한다. 다른 VPN이 켜진 상태에서의 전환은 미확인이다.
+  - 이 intent는 공식 문서에 없다. Tailscale 업데이트로 동작하지 않게 되면 2안으로 간다.
 - 2안: Tailscale Funnel로 worker를 공개하고 x-token(256비트 무작위)만으로 막는다. 인증 실패 반복 시 잠시 차단한다.
 - Tailscale 주소는 http로 접속한다 (앱에서 해당 주소에 cleartext 허용).
 
