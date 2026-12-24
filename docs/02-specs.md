@@ -37,12 +37,13 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 | 새 세션 | `claude -p --output-format json`, 프롬프트는 stdin | `jcode run --json -- <프롬프트>` |
 | 이어가기 | `--resume <uuid>` 추가 | `--resume <session_id>` 추가 (세션의 원래 작업 폴더에서 실행됨) |
 | 세션 ID | 결과의 `session_id`, UUID | 결과의 `session_id`, `session_<동물>_<밀리초>_<16hex>` |
-| 세션 목록 | `~/.claude/projects/<경로 인코딩>/*.jsonl` + 데스크톱 앱 제목 | `~/.jcode/sessions/*.json`(`.bak` 제외)을 `working_dir`로 거르고 `updated_at` 내림차순, 제목은 `title` |
+| 세션 목록 | `~/.claude/projects/<경로 인코딩>/*.jsonl` + 데스크톱 앱 제목 | `~/.jcode/sessions/*.json`(`.bak`, `.journal.jsonl` 제외)을 `working_dir`로 거르고 `updated_at` 내림차순, 제목은 `title` |
 | 없는 세션 | 오류 → "세션을 찾을 수 없음" | 종료 코드 1, `No session found matching` |
 | 프롬프트 길이 | stdin이라 제한 없음 | 인자 전달: 30,000자 초과는 거절 (40,000자에서 WinError 206) |
 | 권한 | 프로젝트 설정의 permissions | 승인 단계 없음. `--tools`/`--disabled-tools`로만 제한 가능 |
 
-- 세션 ID는 실행 전에 에이전트별 정규식으로 검사한다. jcode 정규식은 실제 ID로 확인한 뒤 확정한다.
+- 세션 ID는 실행 전에 에이전트별 정규식으로 검사한다. jcode: `^session_[a-z]+_\d+_[0-9a-f]{16}$` (실제 세션 14개로 확인, 파일명 = JSON의 `id`)
+- jcode 세션 JSON은 수 MB까지 커진다(확인된 최대 약 3MB). 목록 응답이 느리면 `session-metadata-v1.sqlite3` 사용을 검토한다.
 
 ## 동시성
 - 같은 세션에 두 실행이 동시에 돌면 한쪽 대화가 기록에서 사라진다 (jcode에서 확인, claude도 같다고 가정).
