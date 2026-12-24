@@ -4,8 +4,9 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -15,12 +16,16 @@ app = FastAPI()
 load_dotenv(Path(__file__).resolve().parent / ".env.bot")
 SECRET_TOKEN = os.environ["SECRET_TOKEN"]  # tg_bot.py와 동일
 AGENT = os.environ.get("AGENT", "claude").strip().lower()  # 이 PC에서 프롬프트를 받을 도구: claude(기본) 또는 jcode. .env.bot의 AGENT
+if AGENT not in ("claude", "jcode"):
+    AGENT = "claude"
 DEFAULT_CWD = str(Path(__file__).resolve().parent)  # 이 파일이 있는 저장소
 ROOT = Path(DEFAULT_CWD).parent  # 프로젝트 폴더들이 모인 곳: /cd 이름 검색 범위
 SKIP = {"node_modules", "__pycache__", ".venv", "venv"}
 PROJECTS_DIR = Path.home() / ".claude" / "projects"   # Claude Code session store
 APP_DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "Claude-Data" if os.environ.get("LOCALAPPDATA") else None  # Claude 데스크톱 앱 세션 기록
 SID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+JCODE_DIR = Path.home() / ".jcode" / "sessions"
+JCODE_SID_RE = re.compile(r"^session_[a-z]+_\d+_[0-9a-f]{16}$")
 
 
 def _subdirs(p: Path) -> list[Path]:
@@ -131,6 +136,52 @@ def list_all_sessions(limit: int = 15) -> list[dict]:
             break
     return out
 
+def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
+    """jcode 세션 목록: 최신 파일 mtime 순으로 읽어 updated_at 내림차순으로 반환."""
+    files = []
+    for f in JCODE_DIR.glob("*.json"):
+        try:
+            files.append((f.stat().st_mtime, f))
+        except OSError:
+            continue
+    files.sort(key=lambda x: x[0], reverse=True)
+    norm_cwd = os.path.normcase(os.path.normpath(cwd)) if cwd is not None else None
+    kept = []
+    last_mtime = None
+    for file_mtime, f in files:
+        if len(kept) >= limit and file_mtime != last_mtime:
+            break
+        # shortcut: files can be MBs, stops after limit by mtime; switch to session-metadata sqlite if listing gets slow
+        try:
+            with f.open(encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+            continue
+        working_dir = data.get("working_dir") if isinstance(data.get("working_dir"), str) else ""
+        if norm_cwd is not None:
+            if not working_dir or os.path.normcase(os.path.normpath(working_dir)) != norm_cwd:
+                continue
+        updated_at = data.get("updated_at") if isinstance(data.get("updated_at"), str) else ""
+        try:
+            dt = datetime.strptime(updated_at[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
+        except Exception:
+            dt = datetime.fromtimestamp(file_mtime)
+        title = data.get("title") if isinstance(data.get("title"), str) else ""
+        title = title.replace("\r", " ").replace("\n", " ").strip()[:60]
+        kept.append((updated_at, {
+            "id": data["id"],
+            "mtime": dt.strftime("%m-%d %H:%M"),
+            "title": title or "(제목 없음)",
+            "app": False,
+            "cwd": working_dir,
+        }))
+        last_mtime = file_mtime
+    kept.sort(key=lambda x: x[0], reverse=True)
+    return [info for _, info in kept[:limit]]
+
+
 def list_projects(limit: int = 15) -> list[str]:
     """최근 세션 파일의 cwd 중 git 저장소인 폴더를 최신 mtime 순으로."""
     try:
@@ -162,6 +213,21 @@ def list_projects(limit: int = 15) -> list[str]:
         p = Path(cwd)
         if p.is_dir() and (p / ".git").exists():  # worktree는 .git이 파일
             found.append((f.stat().st_mtime, cwd))
+    for f in JCODE_DIR.glob("*.json"):
+        try:
+            mtime = f.stat().st_mtime
+            with f.open(encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        cwd = data.get("working_dir")
+        if not isinstance(cwd, str) or not cwd:
+            continue
+        p = Path(cwd)
+        if p.is_dir() and (p / ".git").exists():
+            found.append((mtime, cwd))
     found.sort(key=lambda x: x[0], reverse=True)
     out = []
     for _, cwd in found:
@@ -184,17 +250,19 @@ def ls(b: Browse, x_token: str = Header(default="")):
 class SessionsReq(BaseModel):
     cwd: str | None = None
     all: bool = False
+    agent: Literal["claude", "jcode"] | None = None
 
 @app.post("/sessions")
 def sessions(b: SessionsReq, x_token: str = Header(default="")):
     if x_token != SECRET_TOKEN:
         raise HTTPException(status_code=403, detail="Unauthorized")
     work_dir = b.cwd or DEFAULT_CWD
-    if AGENT == "jcode":
-        return {"cwd": work_dir, "sessions": [], "agent": "jcode"}
+    agent = b.agent or AGENT
+    if agent == "jcode":
+        return {"cwd": work_dir, "sessions": list_jcode_sessions(None if b.all else work_dir), "agent": "jcode"}
     if b.all:
-        return {"cwd": work_dir, "sessions": list_all_sessions(), "agent": AGENT}
-    return {"cwd": work_dir, "sessions": list_sessions(work_dir), "agent": AGENT}
+        return {"cwd": work_dir, "sessions": list_all_sessions(), "agent": agent}
+    return {"cwd": work_dir, "sessions": list_sessions(work_dir), "agent": agent}
 
 class Empty(BaseModel):
     pass
@@ -209,6 +277,7 @@ class Task(BaseModel):
     prompt: str
     cwd: str | None = None
     session_id: str | None = None
+    agent: Literal["claude", "jcode"] | None = None
 
 @app.post("/run")
 def run_claude(task: Task, x_token: str = Header(default="")):
@@ -216,14 +285,30 @@ def run_claude(task: Task, x_token: str = Header(default="")):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
     work_dir = task.cwd or DEFAULT_CWD
-    if AGENT == "jcode":
+    agent = task.agent or AGENT
+    if agent == "jcode":
+        if len(task.prompt) > 30000:
+            return {"ok": False, "output": "프롬프트가 너무 깁니다 (jcode 최대 30,000자)", "cwd": work_dir, "session_id": None, "agent": "jcode"}
+        if task.session_id is not None and task.session_id != "new" and not JCODE_SID_RE.match(task.session_id):
+            return {"ok": False, "output": "잘못된 세션 ID", "cwd": work_dir, "session_id": None, "agent": "jcode"}
         jcode = shutil.which("jcode")
         if not jcode:
-            return {"ok": False, "output": "jcode 실행 파일을 찾을 수 없음", "cwd": work_dir, "session_id": None, "agent": AGENT}
+            return {"ok": False, "output": "jcode 실행 파일을 찾을 수 없음", "cwd": work_dir, "session_id": None, "agent": "jcode"}
+        if task.session_id == "new":
+            resume_id = None
+        elif task.session_id:
+            resume_id = task.session_id
+        else:
+            latest = list_jcode_sessions(work_dir, 1)
+            resume_id = latest[0]["id"] if latest else None
+        argv = [jcode, "run", "--json"]
+        if resume_id:
+            argv += ["--resume", resume_id]
+        argv += ["--", task.prompt]
         try:
             # shortcut: 프롬프트를 인자로 넘겨 Windows 명령줄 한도(약 32,000자)가 있음, 더 길어지면 다른 전달 방식으로
             result = subprocess.run(
-                [jcode, "run", "--", task.prompt],
+                argv,
                 stdin=subprocess.DEVNULL,
                 cwd=work_dir,
                 capture_output=True,
@@ -232,23 +317,37 @@ def run_claude(task: Task, x_token: str = Header(default="")):
                 errors="replace",
                 timeout=1800,  # 30분 타임아웃
             )
+            try:
+                d = json.loads(result.stdout or "")
+            except Exception:
+                d = None
+            if isinstance(d, dict):
+                return {
+                    "ok": result.returncode == 0,
+                    "output": (d.get("text") or "").strip() or "(출력 없음)",
+                    "cwd": work_dir,
+                    "session_id": d.get("session_id") or resume_id,
+                    "agent": "jcode",
+                }
             output = ((result.stdout or "") + (result.stderr or "")).strip()
+            if "No session found matching" in output:
+                return {"ok": False, "output": "세션을 찾을 수 없음. 새 대화로 다시 보내세요", "cwd": work_dir, "session_id": None, "agent": "jcode"}
             return {
                 "ok": result.returncode == 0,
                 "output": output or "(출력 없음)",
                 "cwd": work_dir,
-                "session_id": None,
-                "agent": AGENT,
+                "session_id": resume_id,
+                "agent": "jcode",
             }
         except subprocess.TimeoutExpired:
-            return {"ok": False, "output": "시간 초과 (30분)", "cwd": work_dir, "session_id": None, "agent": AGENT}
+            return {"ok": False, "output": "시간 초과 (30분)", "cwd": work_dir, "session_id": None, "agent": "jcode"}
         except Exception as e:
-            return {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": None, "agent": AGENT}
+            return {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": None, "agent": "jcode"}
     if task.session_id and task.session_id != "new" and not SID_RE.match(task.session_id):
-        return {"ok": False, "output": "잘못된 세션 ID", "cwd": work_dir, "session_id": None, "agent": AGENT}
+        return {"ok": False, "output": "잘못된 세션 ID", "cwd": work_dir, "session_id": None, "agent": agent}
     claude = shutil.which("claude")
     if not claude:
-        return {"ok": False, "output": "claude 실행 파일을 찾을 수 없음", "agent": AGENT}
+        return {"ok": False, "output": "claude 실행 파일을 찾을 수 없음", "agent": agent}
 
     argv = [claude, "-p", "--output-format", "json"]
     if task.session_id == "new":
@@ -282,7 +381,7 @@ def run_claude(task: Task, x_token: str = Header(default="")):
                 "output": (d.get("result") or "").strip() or "(출력 없음)",
                 "cwd": work_dir,
                 "session_id": d.get("session_id") or resume_id,
-                "agent": AGENT,
+                "agent": agent,
             }
         output = ((result.stdout or "") + (result.stderr or "")).strip()
         if "No conversation found" in output:
@@ -291,16 +390,16 @@ def run_claude(task: Task, x_token: str = Header(default="")):
                 "output": "세션을 찾을 수 없음. 새 대화로 다시 보내세요",
                 "cwd": work_dir,
                 "session_id": None,
-                "agent": AGENT,
+                "agent": agent,
             }
         return {
             "ok": result.returncode == 0,
             "output": output or "(출력 없음)",
             "cwd": work_dir,
             "session_id": resume_id,
-            "agent": AGENT,
+            "agent": agent,
         }
     except subprocess.TimeoutExpired:
-        return {"ok": False, "output": "시간 초과 (30분)", "cwd": work_dir, "session_id": resume_id, "agent": AGENT}
+        return {"ok": False, "output": "시간 초과 (30분)", "cwd": work_dir, "session_id": resume_id, "agent": agent}
     except Exception as e:
-        return {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": resume_id, "agent": AGENT}
+        return {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": resume_id, "agent": agent}
