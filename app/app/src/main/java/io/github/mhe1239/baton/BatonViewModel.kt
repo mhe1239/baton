@@ -16,6 +16,7 @@ private const val MSG_UNKNOWN_DELIVERY = "전송됐는지 알 수 없습니다. 
 private const val MSG_UNKNOWN_DELIVERY_NEW = "전송됐는지 알 수 없습니다. 다시 보내기 전에 뒤로 가서 세션 목록을 확인하세요"
 private const val MSG_LOST_HISTORY = "작업 기록이 사라져 지난 대화를 다시 불러왔습니다"
 private const val MSG_LOST_NEW = "작업 기록이 사라졌습니다. 세션 목록에서 확인하세요"
+private const val MSG_MOVED = "컨텍스트가 30%를 넘어 새 세션에서 이어 갑니다"
 
 private fun connectMessage(e: IOException) = if (e is NoTailscaleException) MSG_NO_TAILSCALE else MSG_CONNECT
 
@@ -539,7 +540,8 @@ class BatonViewModel(
         save(ns)
         val cur = st.copy(saved = ns)
         if (sameChat(cur.target, p.target)) {
-            emit(cur.copy(target = newTarget, turns = applyResult(cur.turns, p, result.output)))
+            val moved = p.target.sessionId != "new" && newTarget.sessionId != p.target.sessionId
+            emit(cur.copy(target = newTarget, turns = applyResult(cur.turns, p, result.output), message = if (moved) MSG_MOVED else cur.message))
             if (historyLoadTarget?.let { sameChat(it, p.target) } == true) loadHistory(newTarget)
         } else {
             emit(cur)

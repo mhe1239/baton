@@ -31,6 +31,19 @@ JCODE_DIR = Path.home() / ".jcode" / "sessions"
 JCODE_SID_RE = re.compile(r"^session_[a-z]+_\d+_[0-9a-f]{16}$")
 
 
+CONTEXT_WINDOW = int(os.environ.get("CONTEXT_WINDOW") or 400000)  # 토큰. 30% 이상이면 /jobs가 새 세션으로 잇는다
+HANDOFF_REQUEST = (
+    "이 대화를 새 세션에서 이어 가려고 합니다. 도구를 쓰거나 파일을 고치지 말고, 인계 요약만 3,000자 안으로 답하세요. "
+    "목표, 결정한 것과 이유, 끝난 일, 남은 일, 관련 파일 경로, 사용자가 정한 제한을 넣으세요."
+)
+HANDOFF_MARK = "[baton 인계] 아래는 이전 세션의 요약입니다. 위 요청을 처리할 때 참고하세요."
+
+
+def _strip_handoff(text: str) -> str:
+    """사용자가 보낸 문장만 남긴다. 기록에는 줄바꿈이 \\r\\n일 수 있다."""
+    return re.split(r"(?:\r?\n){2}" + re.escape(HANDOFF_MARK), text, maxsplit=1)[0]
+
+
 def _subdirs(p: Path) -> list[Path]:
     try:
         return sorted(d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name not in SKIP)
@@ -113,7 +126,7 @@ def _text_of(obj: dict) -> tuple[str, str] | None:
         return None
     if typ == "user" and text.lstrip().startswith("<"):  # <local-command-caveat> 같은 시스템 삽입문 건너뜀
         return None
-    return typ, text
+    return typ, _strip_handoff(text) if typ == "user" else text
 
 
 def _session_info(f: Path, titles: dict) -> dict:
@@ -224,7 +237,7 @@ def _jcode_human_text(msg: dict) -> str | None:
         return None
     for b in content:
         if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip():
-            return None if b["text"].lstrip().startswith("<") else b["text"]
+            return None if b["text"].lstrip().startswith("<") else _strip_handoff(b["text"])
     return None
 
 
@@ -279,6 +292,45 @@ def last_question_id(agent: str, cwd: str, session_id: str | None) -> str:
     return turns[0]["id"] if turns else ""
 
 
+def _usage_tokens(usage) -> int:
+    if not isinstance(usage, dict):
+        return 0
+    values = (usage.get(k) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return sum(v for v in values if isinstance(v, int))
+
+
+def context_tokens(agent: str, cwd: str, session_id: str | None) -> int:
+    """세션이 지금 쓰는 컨텍스트 토큰. 모르면 0."""
+    sid = session_id or ""
+    tokens = 0
+    try:
+        if agent == "jcode":
+            if not JCODE_SID_RE.fullmatch(sid):
+                return 0
+            data = json.loads((JCODE_DIR / f"{sid}.json").read_text(encoding="utf-8"))
+            for msg in data["messages"]:
+                if msg.get("role") == "assistant":
+                    tokens = _usage_tokens(msg.get("token_usage")) or tokens
+            return tokens
+        if not SID_RE.fullmatch(sid):
+            return 0
+        f = PROJECTS_DIR / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{sid}.jsonl"
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict) or obj.get("isSidechain"):
+                continue
+            if obj.get("subtype") == "compact_boundary":  # 압축 전 사용량은 지금 크기가 아니다
+                tokens = 0
+            elif obj.get("type") == "assistant" and isinstance(obj.get("message"), dict):
+                tokens = _usage_tokens(obj["message"].get("usage")) or tokens  # 오류 줄(<synthetic>)은 사용량이 0
+        return tokens
+    except Exception:
+        return 0
+
+
 def _jcode_preview(messages: list) -> str:
     text = ""
     for msg in messages:
@@ -329,7 +381,12 @@ def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
         title = data.get("title") if isinstance(data.get("title"), str) else ""
         title = title.replace("\r", " ").replace("\n", " ").strip()[:60]
         messages = data.get("messages")
-        preview = _jcode_preview(messages if isinstance(messages, list) else [])
+        if not isinstance(messages, list):
+            messages = []
+        if HANDOFF_MARK in json.dumps(messages[:5], ensure_ascii=False):  # jcode 제목은 첫 질문을 잘라 만들어 구분 표시가 섞인다
+            title = next((t for m in messages if isinstance(m, dict) and (t := _jcode_human_text(m))), title)
+            title = title.replace("\r", " ").replace("\n", " ").strip()[:60]
+        preview = _jcode_preview(messages)
         kept.append((updated_at, {
             "id": data["id"],
             "mtime": dt.strftime("%m-%d %H:%M"),
@@ -521,11 +578,15 @@ class Task(BaseModel):
     session_id: str | None = None
     agent: Literal["claude", "jcode"] | None = None
 
+def _dir_key(agent: str, work_dir: str) -> str:
+    return f"{agent}:dir:{os.path.normcase(str(Path(work_dir).resolve()))}"
+
+
 def _acquire(task: Task, agent: str, work_dir: str) -> tuple[Task, list, dict | None]:
     held = []
     if task.session_id in (None, "new"):
         # 폴더 잠금: "new"가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받지 않게
-        lock = try_lock(f"{agent}:dir:{os.path.normcase(str(Path(work_dir).resolve()))}")
+        lock = try_lock(_dir_key(agent, work_dir))
         if lock is None:
             return task, held, {"ok": False, "output": "이 폴더에서 이미 실행 중입니다", "cwd": work_dir, "session_id": None, "agent": agent, "busy": True}
         held.append(lock)
@@ -567,6 +628,22 @@ def run_claude(task: Task, x_token: str = Header(default="")):
             lock.release()
 
 
+def _run_job(task: Task, agent: str, work_dir: str, held: list, dir_held: bool) -> dict:
+    """컨텍스트가 기준 창의 30% 이상이면 요약을 들고 새 세션에서, 아니면 그대로 실행한다. 새로 잡은 잠금은 held에 더한다."""
+    if task.prompt.lstrip().startswith("/") or context_tokens(agent, work_dir, task.session_id) * 10 < CONTEXT_WINDOW * 3:
+        return _run(task, agent, work_dir)
+    if not dir_held:
+        lock = try_lock(_dir_key(agent, work_dir))
+        if lock is None:
+            return _run(task, agent, work_dir)
+        held.append(lock)
+    summary = _run(task.model_copy(update={"prompt": HANDOFF_REQUEST}), agent, work_dir)
+    prompt = f"{task.prompt}\n\n{HANDOFF_MARK}\n{summary['output']}"
+    if not summary["ok"] or summary["output"] == "(출력 없음)" or (agent == "jcode" and len(prompt) > 30000):
+        return _run(task, agent, work_dir)
+    return _run(task.model_copy(update={"prompt": prompt, "session_id": "new"}), agent, work_dir)
+
+
 _jobs: dict[str, dict] = {}
 _jobs_guard = threading.Lock()
 
@@ -579,6 +656,7 @@ def create_job(task: Task, x_token: str = Header(default="")):
     agent = task.agent or AGENT
     if not inside_root(work_dir):
         return {"ok": False, "output": "허용된 작업 폴더가 아님", "cwd": work_dir, "session_id": None, "agent": agent}
+    dir_held = task.session_id in (None, "new")  # _acquire가 폴더 잠금을 잡는 조건
     task, held, busy = _acquire(task, agent, work_dir)
     if busy is not None:
         return busy
@@ -594,7 +672,7 @@ def create_job(task: Task, x_token: str = Header(default="")):
     def worker_thread():
         try:
             try:
-                result = _run(task, agent, work_dir)
+                result = _run_job(task, agent, work_dir, held, dir_held)
             except Exception as e:
                 result = {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": None, "agent": agent}
             with _jobs_guard:
