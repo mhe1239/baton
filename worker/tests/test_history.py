@@ -270,3 +270,13 @@ def test_skill_command_is_its_own_question(session):
         {"user": "/myskill foo\nbar", "assistant": "a2", "id": "u2"},
         {"user": "/other", "assistant": "a3", "id": ""},
     ]
+
+
+def test_question_after_inserted_block(session):
+    cwd, write = session
+    blocks = [{"type": "text", "text": t} for t in ("<ide_opened_file>The user opened x</ide_opened_file>", "q2")]
+    write([U("q1"), A("a1"), {"type": "user", "message": {"content": blocks}}, A("a2")])
+    assert worker.claude_history(cwd, SID) == [
+        {"user": "q1", "assistant": "a1", "id": ""},
+        {"user": "q2", "assistant": "a2", "id": ""},
+    ]

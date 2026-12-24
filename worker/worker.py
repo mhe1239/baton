@@ -129,7 +129,8 @@ def _text_of(obj: dict) -> tuple[str, str] | None:
         for b in content:
             if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
                 text = b["text"]
-                break
+                if typ == "assistant" or not text.lstrip().startswith("<"):  # 질문 앞에 삽입문 블록이 올 수 있다
+                    break
     if text is None or not text.strip():
         return None
     command = COMMAND_RE.fullmatch(text) if typ == "user" else None
