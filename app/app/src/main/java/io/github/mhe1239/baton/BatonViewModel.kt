@@ -207,7 +207,7 @@ class BatonViewModel(
         }
     }
 
-    private fun loadHistory(target: Target, lost: Pending? = null) {
+    private fun loadHistory(target: Target, lost: Pending? = null, done: Pair<Pending, String>? = null) {
         val st = _state.value
         val pc = st.pc?.takeIf { it.name == target.pc }
             ?: st.saved.pcs.firstOrNull { it.name == target.pc }
@@ -217,7 +217,9 @@ class BatonViewModel(
             fetch = { worker(pc).history(target.cwd, target.sessionId, target.agent) },
         ) { history ->
             val s = _state.value
-            emit(s.copy(turns = withPending(history, pendingFor(s.saved, target) ?: lost)))
+            // 시간 초과 같은 오류 문구는 기록에 없으므로 끝난 결과를 기록 위에 다시 얹는다
+            val turns = done?.let { (p, output) -> applyResult(history, p, output) } ?: history
+            emit(s.copy(turns = withPending(turns, pendingFor(s.saved, target) ?: lost)))
         }
     }
 
@@ -542,7 +544,7 @@ class BatonViewModel(
         if (sameChat(cur.target, p.target)) {
             val moved = p.target.sessionId != "new" && newTarget.sessionId != p.target.sessionId
             emit(cur.copy(target = newTarget, turns = applyResult(cur.turns, p, result.output), message = if (moved) MSG_MOVED else cur.message))
-            if (historyLoadTarget?.let { sameChat(it, p.target) } == true) loadHistory(newTarget)
+            if (historyLoadTarget?.let { sameChat(it, p.target) } == true) loadHistory(newTarget, done = p to result.output)
         } else {
             emit(cur)
         }

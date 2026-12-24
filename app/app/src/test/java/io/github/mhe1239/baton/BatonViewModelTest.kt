@@ -270,6 +270,20 @@ class BatonViewModelTest {
         }
     }
 
+    @Test fun failureWhileHistoryLoadingIsNotLost() {
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q")))
+        val gate = CompletableDeferred<Unit>()
+        w.history = { gate.await(); listOf(Turn("q", "partial")) }
+        w.job = { JobState.Done(RunResult(false, "시간 초과 (30분)", null)) }
+        run { vm ->
+            vm.until("done") { it.saved.pending.isEmpty() }
+            gate.complete(Unit)
+            vm.until("loaded") { !it.loading && !it.running }
+            assertEquals("시간 초과 (30분)", vm.state.value.turns.last().assistant)
+        }
+    }
+
     @Test fun newSessionWithPendingReopensThatChat() = run { vm ->
         vm.toSessions(); vm.open(null)
         vm.send("q"); vm.until("pending") { it.saved.pending.size == 1 }
