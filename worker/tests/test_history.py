@@ -280,3 +280,10 @@ def test_question_after_inserted_block(session):
         {"user": "q1", "assistant": "a1", "id": ""},
         {"user": "q2", "assistant": "a2", "id": ""},
     ]
+
+
+def test_question_starting_with_a_paste(session):
+    cwd, write = session
+    write([U('<pasted_content id="ab12">\npasted\n</pasted_content id="ab12">\nfix this'), A("a1")])
+    assert worker.claude_history(cwd, SID) == [{"user": "pasted\nfix this", "assistant": "a1", "id": ""}]
+    assert worker.list_sessions(cwd)[0]["title"] == "pasted fix this"

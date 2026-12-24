@@ -113,6 +113,15 @@ COMMAND_RE = re.compile(
     r"(?:\s*<command-args>(.*)</command-args>)?\s*", re.S)
 
 
+PASTE_RE = re.compile(r"</?pasted_content\b[^>]*>\n?")
+
+
+def _is_inserted(text: str) -> bool:
+    """<system-reminder>, <local-command-caveat> 같은 시스템 삽입문. 사용자가 붙여넣은 글은 아니다."""
+    text = text.lstrip()
+    return text.startswith("<") and not text.startswith("<pasted_content")
+
+
 def _text_of(obj: dict) -> tuple[str, str] | None:
     """파싱된 jsonl 줄에서 user/assistant 텍스트를 꺼낸다. 시스템 삽입문·빈 텍스트는 None."""
     typ = obj.get("type")
@@ -129,16 +138,18 @@ def _text_of(obj: dict) -> tuple[str, str] | None:
         for b in content:
             if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
                 text = b["text"]
-                if typ == "assistant" or not text.lstrip().startswith("<"):  # 질문 앞에 삽입문 블록이 올 수 있다
+                if typ == "assistant" or not _is_inserted(text):  # 질문 앞에 삽입문 블록이 올 수 있다
                     break
     if text is None or not text.strip():
         return None
     command = COMMAND_RE.fullmatch(text) if typ == "user" else None
     if command:
         text = f"{command[1]} {command[2] or ''}".strip()
-    if typ == "user" and text.lstrip().startswith("<"):  # <local-command-caveat> 같은 시스템 삽입문 건너뜀
+    if typ == "assistant":
+        return typ, text
+    if _is_inserted(text):
         return None
-    return typ, _strip_handoff(text) if typ == "user" else text
+    return typ, _strip_handoff(PASTE_RE.sub("", text))
 
 
 def _session_info(f: Path, titles: dict) -> dict:
