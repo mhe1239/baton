@@ -42,6 +42,12 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 앱: 채팅 화면이 열려 있는 동안 진행 중 job을 주기적으로 조회한다. 앱을 다시 열면 진행 중 job을 다시 조회한다.
 - job은 worker 메모리에만 둔다. worker가 재시작돼 job을 잃어도 대화는 세션 기록에 남으므로 지난 대화 3쌍으로 볼 수 있다.
 
+## worker 상시 실행 (Windows)
+- `worker/start.ps1`을 로그온 작업 `baton-worker`(일반 권한)로 돌린다. Tailscale 주소가 생길 때까지 기다렸다가 그 주소의 8090에만 연다. worker가 끝나면 10초 뒤 다시 띄운다.
+- 로그온 방식이라 PC를 켜고 로그인하기 전에는 연결되지 않는다.
+- 작업을 중지해도 worker 프로세스는 남는다. 다음 시작 때 같은 venv로 띄운 이전 worker를 끄고 새로 띄운다.
+- 코드를 자동으로 pull하지 않는다. 새 코드를 받은 뒤 작업을 다시 시작해야 적용된다. 다시 시작하면 실행 중 job을 잃는다.
+
 ## worker 추가 API (2단계)
 - `POST /jobs`: `/run`과 같은 요청을 job으로 실행한다. 잠금에 걸리면 바로 `busy`를 돌려준다. 잠금은 job이 끝날 때 푼다. 응답의 `after`는 실행 직전 그 세션의 마지막 질문 ID다 (새 세션이거나 모르면 빈 값).
 - `GET /jobs/{id}`: job 상태와 결과.

@@ -7,6 +7,7 @@ baton/
 ├─ AGENTS.md, CLAUDE.md   작업 규약
 ├─ worker/                PC마다 실행하는 FastAPI 서버 (:8090)
 │  ├─ worker.py           /ls /projects /worktrees /sessions /history /run /jobs, claude·jcode 실행
+│  ├─ start.ps1           Windows 자동 시작 (로그온 작업 등록, 재시작). 로그는 worker/logs/
 │  ├─ requirements.txt
 │  └─ tests/              pytest (conftest가 ROOT·jcode 폴더를 tmp로 격리)
 ├─ app/                   안드로이드 앱 (Kotlin, Compose). Gradle 루트이고 모듈은 app/app/

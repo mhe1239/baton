@@ -3,6 +3,7 @@ import os
 import pytest
 
 os.environ.setdefault("SECRET_TOKEN", "test")  # worker import 전에 필요
+os.environ["AGENT"] = "claude"  # 이 PC의 .env.bot 값이 테스트에 섞이지 않게
 
 import worker
 
