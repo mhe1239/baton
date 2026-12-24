@@ -232,3 +232,15 @@ def test_history_id_not_a_string_is_blank(session):
     cwd, write = session
     write([{**U("q1"), "uuid": 3}])
     assert worker.claude_history(cwd, SID)[0]["id"] == ""
+
+
+def test_inserted_user_lines_are_not_questions(session):
+    cwd, write = session
+    write([
+        {**U("This session is being continued"), "isCompactSummary": True, "uuid": "c1"},
+        {**U("real question"), "uuid": "u1"},
+        {**UB("Base directory for this skill: x"), "isMeta": True, "uuid": "m1"},
+    ])
+    assert worker.claude_history(cwd, SID) == [{"user": "real question", "assistant": "", "id": "u1"}]
+    s = worker.list_sessions(cwd)[0]
+    assert (s["title"], s["preview"]) == ("real question", "real question")

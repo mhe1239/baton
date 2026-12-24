@@ -112,6 +112,8 @@ def _text_of(obj: dict) -> tuple[str, str] | None:
     typ = obj.get("type")
     if typ not in ("user", "assistant"):
         return None
+    if obj.get("isMeta") or obj.get("isCompactSummary"):  # 스킬 본문, 압축 요약: Claude Code가 넣은 줄
+        return None
     msg = obj.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
     text = None
