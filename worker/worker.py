@@ -444,7 +444,7 @@ def list_projects(limit: int = 15) -> list[str]:
     try:
         folders = [d for d in PROJECTS_DIR.iterdir() if d.is_dir()]
     except OSError:
-        return []
+        folders = []  # claude를 안 써도 jcode 프로젝트는 보여 준다
     found = []
     for folder in folders:
         files = sorted(folder.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)

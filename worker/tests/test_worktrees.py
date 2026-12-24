@@ -106,3 +106,12 @@ def test_projects_includes_agent(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "PROJECTS_DIR", tmp_path / "none")
     monkeypatch.setattr(worker, "AGENT", "jcode")
     assert worker.projects(None, x_token=TOK) == {"projects": [], "agent": "jcode"}
+
+
+def test_list_projects_without_claude_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "PROJECTS_DIR", tmp_path / "none")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    worker.JCODE_DIR.mkdir(parents=True, exist_ok=True)
+    (worker.JCODE_DIR / "s.json").write_text(json.dumps({"working_dir": str(repo)}), encoding="utf-8")
+    assert worker.list_projects() == [str(repo)]
