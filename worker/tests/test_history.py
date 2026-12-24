@@ -252,3 +252,21 @@ def test_unicode_line_separators_do_not_split_records(session):
     write([json.dumps(o, ensure_ascii=False) for o in (U(text), A(text))])
     assert worker.claude_history(cwd, SID) == [{"user": text, "assistant": text, "id": ""}]
     assert worker.list_sessions(cwd)[0]["preview"] == text
+
+
+def test_skill_command_is_its_own_question(session):
+    cwd, write = session
+    command = "<command-message>myskill</command-message>\n<command-name>/myskill</command-name>\n<command-args>foo\nbar</command-args>"
+    write([
+        U("q1"), A("a1"),
+        {**U(command), "uuid": "u2"},
+        {**UB("Base directory for this skill: x"), "isMeta": True},
+        A("a2"),
+        U("<command-message>other</command-message>\n<command-name>/other</command-name>"),
+        A("a3"),
+    ])
+    assert worker.claude_history(cwd, SID) == [
+        {"user": "q1", "assistant": "a1", "id": ""},
+        {"user": "/myskill foo\nbar", "assistant": "a2", "id": "u2"},
+        {"user": "/other", "assistant": "a3", "id": ""},
+    ]

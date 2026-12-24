@@ -107,6 +107,12 @@ def app_titles() -> dict[str, str]:
     return out
 
 
+# 스킬·사용자 명령의 기록. /clear 같은 내장 명령은 <command-name>이 먼저 온다.
+COMMAND_RE = re.compile(
+    r"\s*<command-message>.*?</command-message>\s*<command-name>(.*?)</command-name>"
+    r"(?:\s*<command-args>(.*)</command-args>)?\s*", re.S)
+
+
 def _text_of(obj: dict) -> tuple[str, str] | None:
     """파싱된 jsonl 줄에서 user/assistant 텍스트를 꺼낸다. 시스템 삽입문·빈 텍스트는 None."""
     typ = obj.get("type")
@@ -126,6 +132,9 @@ def _text_of(obj: dict) -> tuple[str, str] | None:
                 break
     if text is None or not text.strip():
         return None
+    command = COMMAND_RE.fullmatch(text) if typ == "user" else None
+    if command:
+        text = f"{command[1]} {command[2] or ''}".strip()
     if typ == "user" and text.lstrip().startswith("<"):  # <local-command-caveat> 같은 시스템 삽입문 건너뜀
         return None
     return typ, _strip_handoff(text) if typ == "user" else text
