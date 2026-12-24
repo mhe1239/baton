@@ -18,7 +18,7 @@
 
 ## 3단계: 전환
 - PC 3대에 worker를, 폰에 앱을 설치한 뒤 Telegram 봇 사용을 중단한다
-- 진행: note 설치함 (2026-12-25, 실제 토큰으로 앱 연결은 미확인). rag PC 등 나머지는 아직
+- 진행: note 설치함 (2026-12-25, 새 세션 잇기까지 병합한 코드로 실행 중, 앱에 note 등록 전이라 실제 토큰 연결은 미확인). rag PC 등 나머지는 아직
 
 ### PC 한 대에 worker 설치하는 순서 (Windows, PowerShell)
 1. `worker/`에서 `python -m venv .venv` 뒤 `.venv\Scripts\python.exe -m pip install -r requirements.txt`
