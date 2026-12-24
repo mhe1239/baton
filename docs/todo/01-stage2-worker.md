@@ -36,11 +36,11 @@
 - job_id는 `uuid4().hex`. 스레드(`daemon=True`)에서 `_run` 실행, `finally`에서 잠금 해제.
 - shortcut: `_jobs`는 최근 200개만 유지(오래된 done부터 삭제), worker 재시작 시 사라짐
 
-- [ ] 테스트 작성: `test_job_runs_and_returns_result` (가짜 `_run`이 Event로 대기 → GET이 `running`, 풀면 `done`, result가 `_run` 반환값), `test_job_same_session_busy` (첫 job 실행 중 같은 session_id로 POST → `busy: True`, 첫 job 끝난 뒤 다시 POST → `job_id`), `test_job_exception_releases_lock` (가짜 `_run`이 예외 → `done`, `result["ok"] is False`, 이어서 같은 세션 POST 성공), `test_job_outside_root` (`ok: False`, `job_id` 없음), `test_job_unknown_id_404`, `test_jobs_bad_token_403`
-- [ ] 실패 확인: `python -m pytest tests/test_jobs.py -v` → FAIL
-- [ ] 구현
-- [ ] 통과 확인: `python -m pytest -v` → 기존 31개 + 새 테스트 모두 PASS
-- [ ] 커밋 `feat: add async job endpoints to worker`
+- [x] 테스트 작성: `test_job_runs_and_returns_result` (가짜 `_run`이 Event로 대기 → GET이 `running`, 풀면 `done`, result가 `_run` 반환값), `test_job_same_session_busy` (첫 job 실행 중 같은 session_id로 POST → `busy: True`, 첫 job 끝난 뒤 다시 POST → `job_id`), `test_job_exception_releases_lock` (가짜 `_run`이 예외 → `done`, `result["ok"] is False`, 이어서 같은 세션 POST 성공), `test_job_outside_root` (`ok: False`, `job_id` 없음), `test_job_unknown_id_404`, `test_jobs_bad_token_403`
+- [x] 실패 확인: `python -m pytest tests/test_jobs.py -v` → FAIL
+- [x] 구현
+- [x] 통과 확인: `python -m pytest -v` → 기존 31개 + 새 테스트 모두 PASS
+- [x] 커밋 `feat: add async job endpoints to worker`
 
 ### Task 2: 워크트리 (`POST /worktrees`, `/projects` 묶기)
 
@@ -52,9 +52,9 @@
 - `POST /worktrees` body `{"cwd": str}` → `{"worktrees": [...]}`. cwd가 ROOT 밖이면 `[]`.
 - `list_projects`: 결과 경로를 `main_repo`로 바꾼 뒤 중복 제거. `/projects` 응답에 `"agent": AGENT` 추가.
 
-- [ ] 테스트 작성: `test_main_repo_dir`, `test_main_repo_worktree_file` (`.git` 파일 `gitdir: C:/x/repo/.git/worktrees/wt1` → `C:/x/repo` 경로), `test_main_repo_broken_file` (내용 이상 → 원래 경로), `test_list_projects_groups_worktree` (메인과 워크트리 세션이 둘 다 있어도 메인 1개), `test_list_worktrees_parses_porcelain` (가짜 `run_proc` 출력 2개 + detached 1개, ROOT 밖 1개 → 3개 중 ROOT 안 것만), `test_projects_includes_agent`
-- [ ] 실패 확인 → 구현 → 전체 pytest PASS
-- [ ] 커밋 `feat: list worktrees and group them under main repo`
+- [x] 테스트 작성: `test_main_repo_dir`, `test_main_repo_worktree_file` (`.git` 파일 `gitdir: C:/x/repo/.git/worktrees/wt1` → `C:/x/repo` 경로), `test_main_repo_broken_file` (내용 이상 → 원래 경로), `test_list_projects_groups_worktree` (메인과 워크트리 세션이 둘 다 있어도 메인 1개), `test_list_worktrees_parses_porcelain` (가짜 `run_proc` 출력 2개 + detached 1개, ROOT 밖 1개 → 3개 중 ROOT 안 것만), `test_projects_includes_agent`
+- [x] 실패 확인 → 구현 → 전체 pytest PASS
+- [x] 커밋 `feat: list worktrees and group them under main repo`
 
 ### Task 3: 지난 대화 3쌍 (`POST /history`, claude)
 
@@ -67,9 +67,9 @@
   - 각 텍스트는 4,000자에서 자른다 (앱이 [더보기]로 접음). 마지막 `turns`개를 오래된 순으로.
 - `POST /history` body `{"cwd": str, "session_id": str, "agent": "claude"|"jcode"|None}` → `{"turns": [...]}`. ROOT 밖 cwd, ID 정규식 불일치, 파일 없음 → `[]`. jcode는 Task 5 전까지 `[]`.
 
-- [ ] 테스트 작성: `test_history_last_three_pairs` (5쌍 중 마지막 3쌍, 순서), `test_history_takes_last_assistant_text` (한 쌍에 assistant 텍스트 2개 + tool_use → 마지막 텍스트), `test_history_skips_system_and_tool_result`, `test_history_truncates_4000`, `test_history_rejects_bad_id_and_outside_root`, `test_history_missing_file_empty`
-- [ ] 실패 확인 → 구현 → 전체 pytest PASS
-- [ ] 커밋 `feat: add session history endpoint for claude`
+- [x] 테스트 작성: `test_history_last_three_pairs` (5쌍 중 마지막 3쌍, 순서), `test_history_takes_last_assistant_text` (한 쌍에 assistant 텍스트 2개 + tool_use → 마지막 텍스트), `test_history_skips_system_and_tool_result`, `test_history_truncates_4000`, `test_history_rejects_bad_id_and_outside_root`, `test_history_missing_file_empty`
+- [x] 실패 확인 → 구현 → 전체 pytest PASS
+- [x] 커밋 `feat: add session history endpoint for claude`
 
 ### Task 4: 세션 미리보기와 개수 (`/sessions`)
 
@@ -79,9 +79,9 @@
 - `SessionsReq.limit: int = 10` (1~50으로 제한) → `list_sessions`/`list_jcode_sessions`에 전달
 - claude 세션 항목에 `"preview": str` 추가: 파일의 마지막 사용자 텍스트 또는 assistant 텍스트 중 나중 것, 줄바꿈→공백, 80자. Task 3의 텍스트 추출 함수를 재사용. jcode 항목은 `"preview": ""` (Task 5에서 채움)
 
-- [ ] 테스트 작성: `test_sessions_limit` (세션 5개, limit 3 → 3개), `test_session_preview_last_text`, 기존 `/sessions` 테스트가 깨지지 않는지
-- [ ] 실패 확인 → 구현 → 전체 pytest PASS
-- [ ] 커밋 `feat: add session preview and limit`
+- [x] 테스트 작성: `test_sessions_limit` (세션 5개, limit 3 → 3개), `test_session_preview_last_text`, 기존 `/sessions` 테스트가 깨지지 않는지
+- [x] 실패 확인 → 구현 → 전체 pytest PASS
+- [x] 커밋 `feat: add session preview and limit`
 
 ### Task 5: jcode 지난 대화·미리보기 (note PC에서 형식 확인 후)
 

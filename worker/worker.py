@@ -94,9 +94,32 @@ def app_titles() -> dict[str, str]:
     return out
 
 
+def _text_of(obj: dict) -> tuple[str, str] | None:
+    """파싱된 jsonl 줄에서 user/assistant 텍스트를 꺼낸다. 시스템 삽입문·빈 텍스트는 None."""
+    typ = obj.get("type")
+    if typ not in ("user", "assistant"):
+        return None
+    msg = obj.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    text = None
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                text = b["text"]
+                break
+    if text is None or not text.strip():
+        return None
+    if typ == "user" and text.lstrip().startswith("<"):  # <local-command-caveat> 같은 시스템 삽입문 건너뜀
+        return None
+    return typ, text
+
+
 def _session_info(f: Path, titles: dict) -> dict:
     title = ""
     cwd = ""
+    preview = ""
     try:
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -110,20 +133,12 @@ def _session_info(f: Path, titles: dict) -> dict:
             continue
         if not cwd and isinstance(obj.get("cwd"), str) and obj["cwd"]:
             cwd = obj["cwd"]
-        if title:
+        parsed = _text_of(obj)
+        if parsed is None:
             continue
-        if obj.get("type") != "user":
-            continue
-        content = (obj.get("message") or {}).get("content")
-        text = None
-        if isinstance(content, str):
-            text = content
-        elif isinstance(content, list):
-            for b in content:
-                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
-                    text = b["text"]
-                    break
-        if text and text.strip() and not text.lstrip().startswith("<"):  # <local-command-caveat> 같은 시스템 삽입문 건너뜀
+        typ, text = parsed
+        preview = text
+        if not title and typ == "user":
             title = text.strip().replace("\r", " ").replace("\n", " ")[:60]
     if f.stem in titles:
         title = titles[f.stem]
@@ -133,7 +148,43 @@ def _session_info(f: Path, titles: dict) -> dict:
         "title": title or "(제목 없음)",
         "app": f.stem in titles,
         "cwd": cwd,
+        "preview": preview.replace("\n", " ").replace("\r", " ").strip()[:80],
     }
+
+
+def claude_history(cwd: str, session_id: str, turns: int = 3) -> list[dict]:
+    """Claude Code 세션 파일에서 최근 turns개의 user/assistant 쌍을 오래된 순으로."""
+    f = PROJECTS_DIR / re.sub(r"[^A-Za-z0-9]", "-", cwd) / f"{session_id}.jsonl"
+    try:
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    pairs: list[dict] = []
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("type") == "user":
+            parsed = _text_of(obj)
+            if parsed is not None:
+                pairs.append({"user": parsed[1][:4000], "assistant": ""})
+            continue
+        if obj.get("type") == "assistant" and pairs:
+            msg = obj.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            text = None
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                        text = b["text"]  # 마지막 text 블록
+            if text is not None and text.strip():
+                pairs[-1]["assistant"] = text[:4000]
+    return pairs[-turns:] if turns > 0 else []
 
 def list_sessions(cwd: str, limit: int = 10) -> list[dict]:
     """cwd의 Claude Code 세션 목록: 최신 mtime 순, 첫 user 메시지로 제목 추출."""
@@ -199,6 +250,7 @@ def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
             "title": title or "(제목 없음)",
             "app": False,
             "cwd": working_dir,
+            "preview": "",
         }))
         last_mtime = file_mtime
     kept.sort(key=lambda x: x[0], reverse=True)
@@ -293,6 +345,7 @@ class SessionsReq(BaseModel):
     cwd: str | None = None
     all: bool = False
     agent: Literal["claude", "jcode"] | None = None
+    limit: int | None = None  # 없으면 함수별 기본값(폴더 10, 전체 15)
 
 @app.post("/sessions")
 def sessions(b: SessionsReq, x_token: str = Header(default="")):
@@ -300,11 +353,27 @@ def sessions(b: SessionsReq, x_token: str = Header(default="")):
         raise HTTPException(status_code=403, detail="Unauthorized")
     work_dir = b.cwd or DEFAULT_CWD
     agent = b.agent or AGENT
+    limit = max(1, min(50, b.limit or (15 if b.all and agent != "jcode" else 10)))
     if agent == "jcode":
-        return {"cwd": work_dir, "sessions": list_jcode_sessions(None if b.all else work_dir), "agent": "jcode"}
+        return {"cwd": work_dir, "sessions": list_jcode_sessions(None if b.all else work_dir, limit), "agent": "jcode"}
     if b.all:
-        return {"cwd": work_dir, "sessions": list_all_sessions(), "agent": agent}
-    return {"cwd": work_dir, "sessions": list_sessions(work_dir), "agent": agent}
+        return {"cwd": work_dir, "sessions": list_all_sessions(limit), "agent": agent}
+    return {"cwd": work_dir, "sessions": list_sessions(work_dir, limit), "agent": agent}
+
+
+class HistoryReq(BaseModel):
+    cwd: str
+    session_id: str
+    agent: Literal["claude", "jcode"] | None = None
+
+@app.post("/history")
+def history(b: HistoryReq, x_token: str = Header(default="")):
+    if x_token != SECRET_TOKEN:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    agent = b.agent or AGENT
+    if not inside_root(b.cwd) or agent == "jcode" or not SID_RE.fullmatch(b.session_id):
+        return {"turns": []}
+    return {"turns": claude_history(b.cwd, b.session_id)}
 
 class Empty(BaseModel):
     pass
