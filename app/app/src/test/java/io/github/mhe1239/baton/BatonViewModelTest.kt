@@ -123,6 +123,53 @@ class BatonViewModelTest {
         assertEquals("s1", vm.state.value.target!!.sessionId)
     }
 
+    @Test fun fullContextMovesChatToNewSession() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.job = { gate.await(); done("answer") }
+        vm.send("q"); vm.until("pending") { it.saved.pending.size == 1 }
+        vm.setDraft("next")
+        gate.complete(Unit)
+        val s = vm.until("moved") { it.target!!.sessionId == "s9" }
+        assertEquals("컨텍스트가 30%를 넘어 새 세션에서 이어 갑니다", s.message)
+        assertEquals(listOf(Turn("q", "answer")), s.turns)
+        assertEquals("next", s.draft)
+        assertEquals("s9", saved.last!!.sessionId)
+    }
+
+    @Test fun sameOrFirstSessionShowsNoMoveMessage() = run { vm ->
+        vm.toSessions(); vm.open(null)
+        w.job = { done("answer") }
+        vm.send("q"); vm.until("first") { it.target!!.sessionId == "s9" && !it.running }
+        assertEquals(null, vm.state.value.message)
+        vm.send("q2"); vm.until("second") { it.turns.size == 2 && !it.running }
+        assertEquals(null, vm.state.value.message)
+    }
+
+    @Test fun movedWhileAppWasClosed() {
+        val old = Turn("old q", "old a", "m1")
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q", "m1")))
+        w.history = { listOf(old, Turn("인계 요청", "요약", "m2")) }
+        run { vm ->
+            vm.until("running") { it.turns.lastOrNull() == Turn("q", "") && it.running && !it.loading }
+            w.job = { done("answer") }
+            val s = vm.until("moved") { it.target!!.sessionId == "s9" }
+            assertEquals(Turn("q", "answer"), s.turns.last())
+        }
+    }
+
+    @Test fun lostDuringHandoffKeepsPrompt() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.history = { listOf(Turn("인계 요청", "요약", "m2")) }
+        w.submit = { Submit.Started("j1", "m1") }
+        w.job = { JobState.Lost }
+        vm.send("q")
+        vm.until("lost") { it.message != null && !it.running && !it.loading }
+        assertEquals(listOf(Turn("인계 요청", "요약", "m2"), Turn("q", "")), vm.state.value.turns)
+        assertEquals("s1", vm.state.value.target!!.sessionId)
+    }
+
     @Test fun sendWhileRunningIgnored() = run { vm ->
         vm.toSessions(); vm.open("s1")
         vm.send("q"); vm.send("q")

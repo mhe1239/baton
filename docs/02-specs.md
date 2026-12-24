@@ -52,6 +52,17 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 앱은 `after`를 진행 중 job과 함께 저장한다. 기록의 마지막 질문이 보낸 문장과 같아도 ID가 `after`와 같으면 이전 질문으로 본다. ID를 모르면 문장만 비교한다.
 - `/sessions`: 항목에 마지막 메시지 미리보기를 더한다. 앱은 `limit=3`으로 부른다.
 
+## 컨텍스트 30%에서 새 세션으로 잇기
+- `POST /jobs`에만 있다. `/run`은 그대로다.
+- 기존 세션으로 온 job이면 실행 전에 그 세션의 현재 컨텍스트 토큰을 기록에서 읽는다. 마지막 assistant 사용량의 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`다 (claude는 `message.usage`, `isSidechain` 줄 제외. jcode는 `token_usage`). claude의 `compact_boundary` 뒤에 새 사용량이 없거나 기록을 읽지 못하면 0으로 본다.
+- 기준 창의 30% 이상이면 기존 세션에 인계 요약을 요청하고, `new` 세션에 `원래 프롬프트 + 구분 표시 + 요약`을 보낸다. job 결과의 `session_id`는 새 세션이다.
+- 기준 창은 400,000 토큰이고 환경 변수 `CONTEXT_WINDOW`로 바꾼다. `claude -p`는 1,000,000이라고 알리지만, 사용자의 상태줄 값(약 235k에 58%)은 400k와 맞는다.
+- 다음 경우에는 기존 세션에서 그대로 실행한다: 요약이 실패하거나 비었을 때, jcode에서 합친 길이가 30,000자를 넘을 때, 폴더 잠금을 못 잡았을 때, 프롬프트가 `/`로 시작할 때(`/compact` 같은 명령은 그 세션에서 실행돼야 하고 요약이 인자로 붙으면 안 된다).
+- 새 세션 실행이 실패하면 다시 실행하지 않고 실패를 돌려준다 (같은 명령이 두 번 실행되지 않게).
+- `/history`의 질문, `/sessions`의 제목과 미리보기에서는 구분 표시부터 뒤를 잘라낸다.
+- 앱: 결과의 `session_id`로 채팅을 옮기고 "컨텍스트가 30%를 넘어 새 세션에서 이어 갑니다"를 띄운다.
+- job을 잃으면 기존 세션 기록의 마지막 질문이 인계 요청으로 보일 수 있다. 앱은 보낸 문장을 그 아래에 남긴다.
+
 ## 접속
 - 1안: Tailscale. 앱이 화면에 올라오면 Tailscale 앱에 `com.tailscale.ipn.CONNECT_VPN` broadcast(대상 `com.tailscale.ipn/.IPNReceiver`)를 보낸다. 안드로이드는 VPN을 하나만 켜므로 쓰던 VPN은 끊긴다.
   - 사용자가 직접 만든 VPN 앱: baton 앱이 내려갈 때 그 앱에 다시 켜는 broadcast를 보낸다 (action은 설정에서 입력, 그 앱에 수신 기능이 있어야 함).
@@ -85,6 +96,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 세션 ID가 없거나 `new`인 요청은 실행 동안 `에이전트:폴더` 잠금도 잡는다. `new`가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받는 것을 막는다 (`"이 폴더에서 이미 실행 중입니다"`).
 - 시간 초과(30분) 때는 프로세스 트리 전체를 종료한다 (`taskkill /T /F`). `claude.CMD` → node 자식이 남아 세션을 계속 쓰지 않게 하기 위해서다.
 - 잠금은 worker 프로세스 메모리에만 있다. uvicorn은 worker 1개로 띄운다. PC 앞에서 같은 세션을 직접 여는 경우는 막지 못한다.
+- 30%를 넘어 새 세션으로 잇는 job은 기존 세션 잠금에 더해 폴더 잠금도 끝날 때까지 잡는다.
 - 서로 다른 세션은 동시에 실행해도 된다 (워크트리 병렬 작업).
 
 ## 보안
