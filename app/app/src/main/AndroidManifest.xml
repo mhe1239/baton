@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- cleartext: Tailscale IP 대역은 network security config로 지정할 수 없어 normalizeUrl이 검사한다 -->
+    <application
+        android:allowBackup="false"
+        android:label="baton"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Baton"
+        android:usesCleartextTraffic="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

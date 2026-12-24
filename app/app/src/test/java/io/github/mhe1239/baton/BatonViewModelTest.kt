@@ -1,0 +1,304 @@
+package io.github.mhe1239.baton
+
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val P = "C:\\a"
+
+private class FakeWorker : Worker {
+    var worktrees = listOf(Worktree("C:/a", "main"))
+    var history: suspend (String) -> List<Turn> = { emptyList() }
+    var submit: suspend () -> Submit = { Submit.Started("j1") }
+    var job: suspend (String) -> JobState = { JobState.Running }
+    var projects: suspend () -> Pair<List<String>, Agent> = { listOf(P) to Agent.jcode }
+    val submitted = mutableListOf<String>() // sessionId
+    val sessionAgents = mutableListOf<Agent>()
+    var jobCalls = 0
+    var historyCalls = 0
+    var projectCalls = 0
+    override suspend fun projects() = projects.also { projectCalls++ }.invoke()
+    override suspend fun worktrees(cwd: String) = worktrees
+    override suspend fun sessions(cwd: String, agent: Agent): List<Session> {
+        sessionAgents += agent
+        return listOf(Session("s1", "t", "one", ""), Session("s2", "t", "two", ""))
+    }
+    override suspend fun history(cwd: String, sessionId: String, agent: Agent): List<Turn> { historyCalls++; return history(sessionId) }
+    override suspend fun submit(prompt: String, cwd: String, sessionId: String, agent: Agent): Submit { submitted += sessionId; return submit() }
+    override suspend fun job(id: String): JobState { jobCalls++; return job.invoke(id) }
+}
+
+class BatonViewModelTest {
+    private val pc = Pc("note", "http://100.64.0.1:8090", "tok")
+    private val w = FakeWorker()
+    private var saved = SavedState(pcs = listOf(pc))
+    private fun done(text: String, sid: String? = "s9") = JobState.Done(RunResult(true, text, sid))
+
+    private fun run(body: suspend (BatonViewModel) -> Unit) = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            val vm = BatonViewModel({ saved }, { saved = it }, { w }, scope, pollMs = 1, retryMs = 1)
+            vm.onForeground()
+            body(vm)
+        } finally { scope.cancel() }
+    }
+
+    private suspend fun BatonViewModel.until(what: String, p: (UiState) -> Boolean): UiState =
+        try { withTimeout(3000) { state.first(p) } } catch (e: Exception) { throw AssertionError("$what; state=${state.value}", e) }
+
+    private suspend fun BatonViewModel.toSessions() {
+        until("projects") { it.projects.isNotEmpty() }
+        selectProject(P)
+        until("sessions") { it.screen == Screen.Sessions && it.sessions.isNotEmpty() }
+    }
+
+    private suspend fun BatonViewModel.open(id: String?) {
+        openSession(state.value.sessions.firstOrNull { it.id == id })
+        until("chat") { it.screen == Screen.Chat && !it.loading }
+    }
+
+    @Test fun noPcStartsAtSettings() { saved = SavedState(); run { assertEquals(Screen.Settings, it.state.value.screen) } }
+
+    @Test fun oneWorktreeSkipsWorktreeScreen() = run { it.toSessions(); assertEquals(P, it.state.value.target!!.cwd) }
+
+    @Test fun twoWorktreesShowScreen() = run { vm ->
+        w.worktrees = listOf(Worktree("C:/a", "main"), Worktree("C:/wt", "x"))
+        vm.until("projects") { it.projects.isNotEmpty() }
+        vm.selectProject(P)
+        vm.until("worktrees") { it.screen == Screen.Worktrees && it.worktrees.size == 2 }
+        vm.selectWorktree(w.worktrees[1])
+        vm.until("sessions") { it.screen == Screen.Sessions && it.sessions.isNotEmpty() }
+        assertEquals("C:/wt", vm.state.value.target!!.cwd)
+        assertEquals(P, vm.state.value.target!!.project)
+    }
+
+    @Test fun agentDefaultsToWorkerThenSaved() = run { vm ->
+        vm.toSessions()
+        assertEquals(Agent.jcode, vm.state.value.target!!.agent)
+        vm.setAgent(Agent.claude)
+        vm.until("reloaded") { w.sessionAgents.last() == Agent.claude && !it.loading }
+        assertEquals(Agent.claude, vm.state.value.target!!.agent)
+        assertEquals(Agent.claude, saved.agents[agentKey("note", P)])
+    }
+
+    @Test fun backWalksUp() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        vm.back(); assertEquals(Screen.Sessions, vm.state.value.screen)
+        vm.back(); assertEquals(Screen.Projects, vm.state.value.screen)
+        assertFalse(vm.back()) // 더 갈 곳이 없으면 앱을 나간다
+    }
+
+    @Test fun newSessionBecomesReturnedId() = run { vm ->
+        vm.toSessions(); vm.open(null)
+        w.job = { done("answer") }
+        vm.send("q")
+        vm.until("answer") { it.turns == listOf(Turn("q", "answer")) && !it.running }
+        assertEquals("s9", vm.state.value.target!!.sessionId)
+        assertEquals("s9", saved.last!!.sessionId)
+        assertTrue(saved.pending.isEmpty())
+        vm.send("q2")
+        vm.until("second") { it.turns.size == 2 && !it.running }
+        assertEquals(listOf("new", "s9"), w.submitted)
+    }
+
+    @Test fun failedResultKeepsSessionId() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.job = { JobState.Done(RunResult(false, "시간 초과 (30분)", null)) }
+        vm.send("q")
+        vm.until("answer") { it.turns.lastOrNull()?.assistant == "시간 초과 (30분)" }
+        assertEquals("s1", vm.state.value.target!!.sessionId)
+    }
+
+    @Test fun sendWhileRunningIgnored() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        vm.send("q"); vm.send("q")
+        vm.until("pending") { it.saved.pending.size == 1 }
+        vm.send("q")
+        delay(20)
+        assertEquals(1, w.submitted.size)
+        assertEquals(1, vm.state.value.turns.size)
+    }
+
+    @Test fun blankIsNotSent() = run { vm -> vm.toSessions(); vm.open("s1"); vm.send(" \n"); delay(10); assertTrue(w.submitted.isEmpty()) }
+
+    @Test fun acceptedCallbackOnlyWhenStarted() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        var accepted = 0
+        w.submit = { Submit.Rejected("이 세션은 이미 실행 중입니다", true) }
+        vm.send("q") { accepted++ }
+        vm.until("rejected") { it.message == "이 세션은 이미 실행 중입니다" && !it.running }
+        assertEquals(0, accepted)
+        assertTrue(vm.state.value.turns.isEmpty())
+        w.submit = { Submit.Started("j1") }
+        vm.send("q") { accepted++ }
+        vm.until("started") { it.saved.pending.size == 1 }
+        assertEquals(1, accepted)
+    }
+
+    @Test fun resumePendingAfterRestart() {
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q")))
+        w.history = { listOf(Turn("q", "")) }
+        val gate = CompletableDeferred<Unit>()
+        w.job = { gate.await(); done("late", "s1") }
+        run { vm ->
+            vm.until("chat") { it.screen == Screen.Chat && !it.loading && it.running }
+            assertEquals(listOf(Turn("q", "")), vm.state.value.turns)
+            gate.complete(Unit)
+            vm.until("late") { it.turns == listOf(Turn("q", "late")) && !it.running }
+            assertTrue(saved.pending.isEmpty())
+        }
+    }
+
+    @Test fun doneWhileHistoryLoadingIsNotLost() {
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q")))
+        val gate = CompletableDeferred<Unit>()
+        var first = true
+        w.history = { if (first) { first = false; gate.await(); listOf(Turn("q", "")) } else listOf(Turn("q", "final")) }
+        w.job = { done("final", "s1") }
+        run { vm ->
+            vm.until("done") { it.saved.pending.isEmpty() }
+            gate.complete(Unit)
+            vm.until("final") { it.turns == listOf(Turn("q", "final")) && !it.running && !it.loading }
+        }
+    }
+
+    @Test fun newSessionWithPendingReopensThatChat() = run { vm ->
+        vm.toSessions(); vm.open(null)
+        vm.send("q"); vm.until("pending") { it.saved.pending.size == 1 }
+        vm.back(); vm.until("list") { !it.loading }
+        vm.open(null)
+        assertEquals(listOf(Turn("q", "")), vm.state.value.turns)
+        assertTrue(vm.state.value.running)
+    }
+
+    @Test fun lostJobReloadsHistory() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        val before = w.historyCalls
+        w.history = { listOf(Turn("q", "from file")) }
+        w.job = { JobState.Lost }
+        vm.send("q")
+        vm.until("reloaded") { it.turns == listOf(Turn("q", "from file")) && !it.running && it.message != null }
+        assertEquals(before + 1, w.historyCalls)
+        assertTrue(saved.pending.isEmpty())
+    }
+
+    @Test fun lostNewSessionStops() = run { vm ->
+        vm.toSessions(); vm.open(null)
+        w.job = { JobState.Lost }
+        vm.send("q")
+        vm.until("stopped") { !it.running && it.saved.pending.isEmpty() && it.message != null }
+        assertTrue(w.historyCalls == 0)
+    }
+
+    @Test fun resultGoesToItsOwnChat() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.job = { gate.await(); done("for s1", "s1") }
+        vm.send("q"); vm.until("pending") { it.saved.pending.size == 1 }
+        vm.back(); vm.until("list") { !it.loading }; vm.open("s2")
+        assertFalse(vm.state.value.running)
+        gate.complete(Unit)
+        vm.until("collected") { it.saved.pending.isEmpty() }
+        assertTrue(vm.state.value.turns.isEmpty())
+        assertEquals("s2", vm.state.value.target!!.sessionId)
+        assertEquals("s2", saved.last!!.sessionId)
+    }
+
+    @Test fun leavingDuringSubmitStillRecordsJob() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        val gate = CompletableDeferred<Unit>()
+        w.submit = { gate.await(); Submit.Started("j1") }
+        vm.send("q"); delay(5)
+        vm.back()
+        gate.complete(Unit)
+        vm.until("recorded") { it.saved.pending.singleOrNull()?.target?.sessionId == "s1" }
+    }
+
+    @Test fun unknownDeliveryDoesNotResend() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.submit = { throw UnknownDelivery(IOException("x")) }
+        vm.send("q")
+        vm.until("message") { it.message == "전송됐는지 알 수 없습니다. 새로고침해 확인하세요" && !it.running }
+        delay(20)
+        assertEquals(1, w.submitted.size)
+    }
+
+    @Test fun connectFailureOnSubmitDoesNotRetry() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.submit = { throw IOException("refused") }
+        vm.send("q")
+        vm.until("message") { it.message != null && !it.running }
+        delay(20)
+        assertEquals(1, w.submitted.size)
+    }
+
+    @Test fun pollNetworkErrorKeepsPending() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        w.job = { if (w.jobCalls < 3) throw IOException("x") else done("ok", "s1") }
+        vm.send("q")
+        vm.until("ok") { it.turns == listOf(Turn("q", "ok")) }
+        assertEquals(3, w.jobCalls)
+    }
+
+    @Test fun backgroundStopsPolling() = run { vm ->
+        vm.toSessions(); vm.open("s1")
+        vm.send("q"); vm.until("pending") { it.saved.pending.size == 1 }
+        withTimeout(3000) { while (w.jobCalls == 0) delay(1) }
+        vm.onBackground()
+        val n = w.jobCalls
+        delay(30)
+        assertEquals(n, w.jobCalls)
+        vm.onForeground()
+        withTimeout(3000) { while (w.jobCalls == n) delay(1) }
+    }
+
+    @Test fun listRetriesUntilVpnIsUp() {
+        w.projects = { if (w.projectCalls < 4) throw IOException("no route") else listOf(P) to Agent.jcode }
+        run { vm ->
+            vm.until("projects") { it.projects == listOf(P) && !it.loading }
+            assertNull(vm.state.value.message)
+        }
+    }
+
+    @Test fun listGivesUp() {
+        w.projects = { throw IOException("no route") }
+        run { vm ->
+            vm.until("gave up") { it.message != null && !it.loading }
+            assertEquals(8, w.projectCalls)
+        }
+    }
+
+    @Test fun wrongTokenIsNotRetried() {
+        w.projects = { throw AuthException() }
+        run { vm ->
+            vm.until("auth") { it.message == "토큰이 맞지 않습니다. 설정을 확인하세요" && !it.loading }
+            assertEquals(1, w.projectCalls)
+        }
+    }
+
+    @Test fun removingPcDropsItsState() {
+        val t = Target("note", P, P, Agent.claude, "s1", "one")
+        saved = SavedState(pcs = listOf(pc), last = t, pending = listOf(Pending("j1", t, "q")))
+        run { vm ->
+            vm.until("chat") { it.screen == Screen.Chat }
+            vm.savePcs(listOf(Pc("p1", "http://100.64.0.2:8090", "t")))
+            vm.until("dropped") { it.saved.pending.isEmpty() && it.saved.last == null }
+            assertNotNull(vm.state.value.pc)
+            assertEquals("p1", vm.state.value.pc!!.name)
+        }
+    }
+}

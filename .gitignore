@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 .env
 .env.*
+app/.gradle/
+app/.kotlin/
+app/local.properties
+app/**/build/
