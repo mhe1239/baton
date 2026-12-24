@@ -3,7 +3,7 @@
 1단계(worker)까지 구현됐다.
 
 ```
-jclaude-rc/
+baton/
 ├─ AGENTS.md, CLAUDE.md   작업 규약
 ├─ worker/                PC마다 실행하는 FastAPI 서버 (:8090)
 │  ├─ worker.py           /ls /projects /sessions /run, claude·jcode 실행

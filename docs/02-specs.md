@@ -56,7 +56,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 ## 보안
 - jcode는 승인 없이 파일 쓰기와 셸 실행까지 하므로, 폰에서 온 명령은 그대로 실행된다고 본다.
 - 접속 경로는 Tailscale로만 열고, worker 토큰 인증(`x-token`)을 유지한다.
-- 작업 폴더는 `ROOT` 아래로만 제한한다 (`/run`, `/ls`). `ROOT`는 환경 변수 `PROJECTS_ROOT`, 없으면 jclaude-rc가 있는 폴더다. jcode `--resume`은 세션의 원래 폴더에서 실행되므로 이 제한을 받지 않는다.
+- 작업 폴더는 `ROOT` 아래로만 제한한다 (`/run`, `/ls`). `ROOT`는 환경 변수 `PROJECTS_ROOT`, 없으면 baton 저장소가 있는 폴더다. jcode `--resume`은 세션의 원래 폴더에서 실행되므로 이 제한을 받지 않는다.
 - 명령 주입 방지: claude는 stdin으로, jcode는 `.exe`에 인자 리스트로 넘긴다. `which("jcode")`가 `.exe`가 아니면(.cmd/.bat shim) 거절한다. 세션 ID는 `fullmatch`로 검사한다 (끝의 `\n` 차단).
 - `ROOT` 제한은 실수 방지용이지 보안 경계가 아니다. jcode는 프롬프트로 어떤 셸 명령이든 실행할 수 있다. 실제 경계는 토큰과 Tailscale이다.
 

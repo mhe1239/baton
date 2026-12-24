@@ -19,7 +19,7 @@ SECRET_TOKEN = os.environ["SECRET_TOKEN"]  # tg_bot.py와 동일
 AGENT = os.environ.get("AGENT", "claude").strip().lower()  # 이 PC에서 프롬프트를 받을 도구: claude(기본) 또는 jcode. .env.bot의 AGENT
 if AGENT not in ("claude", "jcode"):
     AGENT = "claude"
-# 프로젝트 폴더들이 모인 곳: 작업 폴더는 이 아래로만 허용, /cd 이름 검색 범위. 기본: jclaude-rc가 있는 폴더
+# 프로젝트 폴더들이 모인 곳: 작업 폴더는 이 아래로만 허용, /cd 이름 검색 범위. 기본: baton 저장소가 있는 폴더
 ROOT = Path(os.environ.get("PROJECTS_ROOT") or Path(__file__).resolve().parents[2]).resolve()
 DEFAULT_CWD = str(ROOT)
 SKIP = {"node_modules", "__pycache__", ".venv", "venv"}
