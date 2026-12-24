@@ -60,7 +60,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 
 ## 컨텍스트 30%에서 새 세션으로 잇기
 - `POST /jobs`에만 있다. `/run`은 그대로다.
-- 기존 세션으로 온 job이면 실행 전에 그 세션의 현재 컨텍스트 토큰을 기록에서 읽는다. 마지막 assistant 사용량의 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`다 (claude는 `message.usage`, `isSidechain` 줄 제외. jcode는 `token_usage`). claude의 `compact_boundary` 뒤에 새 사용량이 없거나 기록을 읽지 못하면 0으로 본다.
+- 기존 세션으로 온 job이면 실행 전에 그 세션의 현재 컨텍스트 토큰을 기록에서 읽는다. 마지막 assistant 사용량의 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`다 (claude는 `message.usage`, `isSidechain` 줄 제외. jcode는 `token_usage`이고, 세션 JSON에 아직 합쳐지지 않은 `.journal.jsonl`의 `append_messages`까지 본다. 저널이 없거나 깨졌으면 세션 JSON만 쓴다. `/history`와 `/sessions`는 저널을 읽지 않는다). claude의 `compact_boundary` 뒤에 새 사용량이 없거나 기록을 읽지 못하면 0으로 본다.
 - 기준 창의 30% 이상이면 기존 세션에 인계 요약을 요청하고, `new` 세션에 `원래 프롬프트 + 구분 표시 + 요약`을 보낸다. job 결과의 `session_id`는 새 세션이다.
 - 기준 창은 400,000 토큰이고 환경 변수 `CONTEXT_WINDOW`로 바꾼다. `claude -p`는 1,000,000이라고 알리지만, 사용자의 상태줄 값(약 235k에 58%)은 400k와 맞는다.
 - 다음 경우에는 기존 세션에서 그대로 실행한다: 요약이 실패하거나 비었을 때, jcode에서 합친 길이가 30,000자를 넘을 때, 폴더 잠금을 못 잡았을 때, 프롬프트가 `/`로 시작할 때(`/compact` 같은 명령은 그 세션에서 실행돼야 하고 요약이 인자로 붙으면 안 된다).

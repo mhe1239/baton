@@ -187,3 +187,30 @@ def test_jcode_shows_only_the_prompt(tmp_path):
     assert worker.jcode_history(JSID)[0]["user"] == "고쳐 줘"
     s = worker.list_jcode_sessions(str(tmp_path))[0]
     assert (s["title"], s["preview"]) == ("고쳐 줘", "고쳐 줘")
+
+
+def _journal(*lines):
+    (worker.JCODE_DIR / f"{JSID}.journal.jsonl").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _entry(*messages):
+    return json.dumps({"meta": {}, "append_messages": list(messages)})
+
+
+def test_jcode_journal_counts_toward_context(tmp_path):
+    _jcode([{"id": "a", "role": "assistant", "token_usage": _usage(70)}])
+    _journal(json.dumps({"meta": {}}), _entry({"id": "b", "role": "assistant", "token_usage": _usage(90)}, {"id": "c", "role": "user"}))
+    assert worker.context_tokens("jcode", str(tmp_path), JSID) == 90
+
+
+def test_jcode_journal_already_in_session_is_ignored(tmp_path):
+    _jcode([{"id": "a", "role": "assistant", "token_usage": _usage(70)}, {"id": "b", "role": "assistant", "token_usage": _usage(80)}])
+    _journal(_entry({"id": "a", "role": "assistant", "token_usage": _usage(70)}))
+    assert worker.context_tokens("jcode", str(tmp_path), JSID) == 80
+
+
+@pytest.mark.parametrize("bad", ["", "{broken", "[]", '{"append_messages": 3}', '{"append_messages": [3, {"id": [], "role": "assistant"}]}'])
+def test_broken_jcode_journal_keeps_session_tokens(tmp_path, bad):
+    _jcode([{"id": "a", "role": "assistant", "token_usage": _usage(70)}])
+    _journal(bad)
+    assert worker.context_tokens("jcode", str(tmp_path), JSID) == 70

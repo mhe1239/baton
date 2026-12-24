@@ -299,6 +299,23 @@ def _usage_tokens(usage) -> int:
     return sum(v for v in values if isinstance(v, int))
 
 
+def _jcode_journal(sid: str, seen: set) -> list[dict]:
+    """세션 JSON에 아직 합쳐지지 않고 저널에만 있는 메시지. 저널이 없거나 깨졌으면 읽힌 만큼만."""
+    try:
+        lines = (JCODE_DIR / f"{sid}.journal.jsonl").read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            added = json.loads(line)["append_messages"]
+        except (ValueError, KeyError, TypeError):  # 쓰는 중인 줄, meta만 있는 줄
+            continue
+        if isinstance(added, list):
+            out += [m for m in added if isinstance(m, dict) and _id_of(m.get("id")) not in seen]
+    return out
+
+
 def context_tokens(agent: str, cwd: str, session_id: str | None) -> int:
     """세션이 지금 쓰는 컨텍스트 토큰. 모르면 0."""
     sid = session_id or ""
@@ -308,7 +325,8 @@ def context_tokens(agent: str, cwd: str, session_id: str | None) -> int:
             if not JCODE_SID_RE.fullmatch(sid):
                 return 0
             data = json.loads((JCODE_DIR / f"{sid}.json").read_text(encoding="utf-8"))
-            for msg in data["messages"]:
+            seen = {_id_of(m.get("id")) for m in data["messages"]} - {""}
+            for msg in data["messages"] + _jcode_journal(sid, seen):
                 if msg.get("role") == "assistant":
                     tokens = _usage_tokens(msg.get("token_usage")) or tokens
             return tokens
