@@ -32,7 +32,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 상단에 현재 대상 표시: `note / knu-academic-chatbot / jcode / 학사일정 크롤러`
 - 세션 화면: `+ 새 세션`과 최근 세션 3개(제목, 시간, 마지막 메시지 미리보기)
 - 채팅 화면: 위에 지난 대화 3쌍(사용자 질문 + 에이전트 최종 답). 도구 호출 등 중간 기록은 뺀다. 긴 답은 앞부분만 보이고 [더보기]로 펼친다. 그 아래로 새 대화가 쌓인다.
-- 입력은 여러 줄 입력창, 다 쓴 문장을 한 번에 전송한다.
+- 입력은 여러 줄 입력창, 다 쓴 문장을 한 번에 전송한다. 쓰던 문장은 채팅마다 따로 보관하고, 전송이 받아들여지면 지운다.
 - 선택 상태(마지막 PC·프로젝트·세션)와 에이전트 매핑은 앱에 저장해 재시작해도 유지한다.
 - 설정: PC 목록(이름, Tailscale 주소, 토큰). 토큰은 암호화 저장소에 둔다.
 
@@ -55,7 +55,8 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 1안: Tailscale. 앱이 화면에 올라오면 Tailscale 앱에 `com.tailscale.ipn.CONNECT_VPN` broadcast(대상 `com.tailscale.ipn/.IPNReceiver`)를 보낸다. 안드로이드는 VPN을 하나만 켜므로 쓰던 VPN은 끊긴다.
   - 사용자가 직접 만든 VPN 앱: baton 앱이 내려갈 때 그 앱에 다시 켜는 broadcast를 보낸다 (action은 설정에서 입력, 그 앱에 수신 기능이 있어야 함).
   - Proton VPN: 공개된 자동화 방법이 없어 사용자가 직접 다시 켠다.
-  - 실기 확인(S23, One UI 8.5, Tailscale 1.106.7, adb로 전송): broadcast만으로 4초 안에 연결된다. Tailscale을 강제 종료한 뒤에도 `FLAG_INCLUDE_STOPPED_PACKAGES`를 붙이면 연결된다. `DISCONNECT_VPN`도 동작한다. 다른 VPN이 켜진 상태에서의 전환은 미확인이다.
+  - 실기 확인(S23, One UI 8.5, Tailscale 1.106.7, adb로 전송): broadcast만으로 4초 안에 연결된다. Tailscale을 강제 종료한 뒤에도 `FLAG_INCLUDE_STOPPED_PACKAGES`를 붙이면 연결된다. `DISCONNECT_VPN`도 동작한다. Proton VPN이 켜진 상태에서도 약 5초 안에 전환된다.
+  - Tailscale에서 앱 분할 터널링으로 고른 앱만 VPN을 쓰게 해 뒀다면 baton을 목록에 추가해야 한다. 없으면 VPN이 켜져 있어도 PC에 닿지 못한다.
   - 이 intent는 공식 문서에 없다. Tailscale 업데이트로 동작하지 않게 되면 2안으로 간다.
 - 2안: Tailscale Funnel로 worker를 공개하고 x-token(256비트 무작위)만으로 막는다. 인증 실패 반복 시 잠시 차단한다.
 - Tailscale 주소는 http로 접속한다 (앱에서 해당 주소에 cleartext 허용).

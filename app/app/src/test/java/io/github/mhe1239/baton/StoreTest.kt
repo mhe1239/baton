@@ -11,6 +11,7 @@ class StoreTest {
         agents = mapOf(agentKey("note", "C:\\a") to Agent.jcode),
         last = target,
         pending = listOf(Pending("j1", target, "여러 줄\n질문")),
+        drafts = mapOf("note\u0000C:/a-wt" to "쓰던 \"문장\"\n둘째 줄"),
         returnPackage = "a.b",
         returnAction = "a.b.CONNECT",
     )

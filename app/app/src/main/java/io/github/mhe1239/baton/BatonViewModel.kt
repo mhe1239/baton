@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 private const val MSG_CONNECT = "PC에 연결할 수 없습니다"
 private const val MSG_AUTH = "토큰이 맞지 않습니다. 설정을 확인하세요"
 private const val MSG_UNKNOWN_DELIVERY = "전송됐는지 알 수 없습니다. 새로고침해 확인하세요"
+private const val MSG_UNKNOWN_DELIVERY_NEW = "전송됐는지 알 수 없습니다. 다시 보내기 전에 뒤로 가서 세션 목록을 확인하세요"
 private const val MSG_LOST_HISTORY = "작업 기록이 사라져 지난 대화를 다시 불러왔습니다"
 private const val MSG_LOST_NEW = "작업 기록이 사라졌습니다. 세션 목록에서 확인하세요"
 
@@ -35,7 +36,9 @@ data class UiState(
     val running: Boolean,
     val loading: Boolean,
     val message: String?,
-)
+) {
+    val draft: String get() = target?.let { saved.drafts[chatKey(it)] }.orEmpty()
+}
 
 class BatonViewModel(
     load: () -> SavedState,
@@ -44,6 +47,7 @@ class BatonViewModel(
     private val scope: CoroutineScope,
     private val pollMs: Long = 3000,
     private val retryMs: Long = 2000,
+    private val retryForMs: Long = 15000,
 ) {
     private val _state = MutableStateFlow(initialState(load()))
     val state: StateFlow<UiState> = _state
@@ -115,6 +119,7 @@ class BatonViewModel(
         loadJob = scope.launch {
             try {
                 var attempts = 0
+                val startedAt = System.nanoTime()
                 while (true) {
                     try {
                         val result = fetch()
@@ -127,7 +132,8 @@ class BatonViewModel(
                         break
                     } catch (e: IOException) {
                         attempts++
-                        if (attempts >= 8) {
+                        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+                        if (attempts >= 8 || elapsedMs >= retryForMs) {
                             if (loadToken == token) emit(_state.value.copy(message = MSG_CONNECT))
                             break
                         }
@@ -197,7 +203,7 @@ class BatonViewModel(
         }
     }
 
-    private fun loadHistory(target: Target) {
+    private fun loadHistory(target: Target, lost: Pending? = null) {
         val st = _state.value
         val pc = st.pc?.takeIf { it.name == target.pc }
             ?: st.saved.pcs.firstOrNull { it.name == target.pc }
@@ -207,7 +213,7 @@ class BatonViewModel(
             fetch = { worker(pc).history(target.cwd, target.sessionId, target.agent) },
         ) { history ->
             val s = _state.value
-            emit(s.copy(turns = withPending(history, pendingFor(s.saved, target))))
+            emit(s.copy(turns = withPending(history, pendingFor(s.saved, target) ?: lost)))
         }
     }
 
@@ -285,7 +291,7 @@ class BatonViewModel(
         if (t.sessionId != "new") loadHistory(t)
     }
 
-    fun send(prompt: String, onAccepted: () -> Unit = {}) {
+    fun send(prompt: String) {
         val st = _state.value
         if (prompt.isBlank() || st.screen != Screen.Chat || st.running || st.loading) return
         val target = st.target ?: return
@@ -303,7 +309,7 @@ class BatonViewModel(
                 inFlight.remove(flight)
                 throw e
             } catch (e: UnknownDelivery) {
-                error = MSG_UNKNOWN_DELIVERY
+                error = if (target.sessionId == "new") MSG_UNKNOWN_DELIVERY_NEW else MSG_UNKNOWN_DELIVERY
             } catch (e: AuthException) {
                 error = MSG_AUTH
             } catch (e: IOException) {
@@ -313,20 +319,20 @@ class BatonViewModel(
             val r = result
             if (r is Submit.Started) {
                 val cur = _state.value
-                val ns = if (cur.saved.pcs.any { it.name == target.pc }) {
-                    cur.saved.copy(pending = cur.saved.pending + Pending(r.jobId, target, prompt))
-                } else {
-                    cur.saved
+                var ns = cur.saved
+                if (ns.pcs.any { it.name == target.pc }) {
+                    ns = ns.copy(pending = ns.pending + Pending(r.jobId, target, prompt))
                 }
+                val key = chatKey(target)
+                if (ns.drafts[key]?.trim() == prompt.trim()) ns = ns.withDraft(key, "")
                 if (ns != cur.saved) save(ns)
                 emit(_state.value.copy(saved = ns))
-                onAccepted()
             } else {
                 val cur = _state.value
                 val msg = if (r is Submit.Rejected) r.message else error
                 val same = cur.screen == Screen.Chat && sameChat(cur.target, target)
                 val turns = if (same && cur.turns.lastOrNull() == turn) cur.turns.dropLast(1) else cur.turns
-                emit(cur.copy(turns = turns, message = msg))
+                emit(cur.copy(turns = turns, message = if (same) msg else "${target.title}: $msg"))
             }
         }
     }
@@ -408,6 +414,13 @@ class BatonViewModel(
         emit(_state.value.copy(screen = Screen.Settings, message = null))
     }
 
+    /** 디스크에는 onBackground에서 한 번에 쓴다. */
+    fun setDraft(text: String) {
+        val st = _state.value
+        val t = st.target ?: return
+        emit(st.copy(saved = st.saved.withDraft(chatKey(t), text)))
+    }
+
     fun clearMessage() {
         if (_state.value.message != null) emit(_state.value.copy(message = null))
     }
@@ -415,14 +428,24 @@ class BatonViewModel(
     fun savePcs(pcs: List<Pc>) {
         val st = _state.value
         val names = pcs.map { it.name }.toSet()
+        val old = st.saved.pcs
+        // 주소가 같고 이름만 다르면 이름을 바꾼 것이다
+        val renamed = old.filter { it.name !in names }
+            .mapNotNull { o -> pcs.firstOrNull { n -> n.url == o.url && old.none { it.name == n.name } }?.let { o.name to it.name } }
+            .toMap()
+        fun nameNow(name: String) = renamed[name] ?: name
+        fun Target.now() = copy(pc = nameNow(pc))
+        fun keyNow(key: String) = key.substringBefore('\u0000').let { nameNow(it) + key.removePrefix(it) }
         val ns = st.saved.copy(
             pcs = pcs,
-            pending = st.saved.pending.filter { it.target.pc in names },
-            last = st.saved.last?.takeIf { it.pc in names },
+            agents = st.saved.agents.mapKeys { keyNow(it.key) },
+            pending = st.saved.pending.map { it.copy(target = it.target.now()) }.filter { it.target.pc in names },
+            last = st.saved.last?.now()?.takeIf { it.pc in names },
+            drafts = st.saved.drafts.mapKeys { keyNow(it.key) }.filterKeys { it.substringBefore('\u0000') in names },
         )
         save(ns)
         val oldPc = st.pc
-        val updated = oldPc?.let { p -> pcs.firstOrNull { it.name == p.name } }
+        val updated = oldPc?.let { p -> pcs.firstOrNull { it.name == nameNow(p.name) } }
         val newPc = updated ?: pcs.firstOrNull()
         cancelLoad()
         projectPath = null
@@ -437,7 +460,7 @@ class BatonViewModel(
                 projects = if (reset) emptyList() else cur.projects,
                 worktrees = if (reset) emptyList() else cur.worktrees,
                 sessions = if (reset) emptyList() else cur.sessions,
-                target = if (reset) null else cur.target,
+                target = if (reset) null else cur.target?.now(),
                 turns = if (reset) emptyList() else cur.turns,
                 message = null,
             ),
@@ -468,6 +491,7 @@ class BatonViewModel(
     fun onBackground() {
         pollJob?.cancel()
         pollJob = null
+        save(_state.value.saved)
     }
 
     private suspend fun pollOnce() {
@@ -508,6 +532,7 @@ class BatonViewModel(
         val newTarget = p.target.copy(sessionId = result.sessionId ?: p.target.sessionId)
         var ns = st.saved.copy(pending = st.saved.pending.filterNot { it.jobId == p.jobId })
         if (sameChat(ns.last, p.target)) ns = ns.copy(last = newTarget)
+        ns.drafts[chatKey(p.target)]?.let { ns = ns.withDraft(chatKey(p.target), "").withDraft(chatKey(newTarget), it) }
         save(ns)
         val cur = st.copy(saved = ns)
         if (sameChat(cur.target, p.target)) {
@@ -528,7 +553,7 @@ class BatonViewModel(
                 emit(cur.copy(message = MSG_LOST_NEW))
             } else {
                 emit(cur.copy(message = MSG_LOST_HISTORY))
-                loadHistory(p.target)
+                loadHistory(p.target, lost = p)
             }
         } else {
             emit(cur)

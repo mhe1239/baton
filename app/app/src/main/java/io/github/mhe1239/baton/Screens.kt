@@ -81,11 +81,7 @@ private fun titleFor(state: UiState, pickedProject: String?): String = when (sta
         val t = state.target ?: return state.pc?.name.orEmpty()
         "${state.pc?.name ?: t.pc} / ${baseName(t.project)}"
     }
-    Screen.Chat -> {
-        val t = state.target ?: return ""
-        listOf(state.pc?.name ?: t.pc, baseName(t.project), t.agent.name, t.title)
-            .joinToString(" / ")
-    }
+    Screen.Chat -> state.target?.title.orEmpty()
     Screen.Settings -> "설정"
 }
 
@@ -132,6 +128,15 @@ fun BatonApp(vm: BatonViewModel) {
                             ) { Text("설정") }
                         },
                     )
+                    // 제목 칸은 좁아 대상이 잘리므로 채팅에서는 아래 한 줄을 따로 쓴다
+                    state.target?.takeIf { state.screen == Screen.Chat }?.let { t ->
+                        Text(
+                            text = "${t.pc} / ${baseName(t.project)} / ${t.agent.name}",
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     state.message?.let { msg ->
                         Row(
                             modifier = Modifier
@@ -304,7 +309,13 @@ private fun SessionsScreen(state: UiState, vm: BatonViewModel) {
 @Composable
 private fun ChatScreen(state: UiState, vm: BatonViewModel) {
     val listState = rememberLazyListState()
-    var draft by rememberSaveable { mutableStateOf("") }
+    // StateFlow 값을 입력창에 바로 묶으면 한글 조합이 끊길 수 있어 화면 값을 따로 두고 vm에 함께 쓴다
+    var draft by remember(state.target?.let(::chatKey)) { mutableStateOf(state.draft) }
+
+    // 전송이 받아들여지면 vm이 비운다. 그 사이 새로 친 글자는 지우지 않게 최신 값을 본다
+    LaunchedEffect(state.draft) {
+        if (vm.state.value.draft.isEmpty()) draft = ""
+    }
 
     LaunchedEffect(state.turns.size, state.turns.lastOrNull()?.assistant) {
         if (state.turns.isNotEmpty()) listState.animateScrollToItem(state.turns.size)
@@ -380,20 +391,16 @@ private fun ChatScreen(state: UiState, vm: BatonViewModel) {
         ) {
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it },
+                onValueChange = {
+                    draft = it
+                    vm.setDraft(it)
+                },
                 modifier = Modifier.weight(1f),
                 maxLines = 6,
                 placeholder = { Text("명령을 입력하세요") },
             )
             Button(
-                onClick = {
-                    val sent = draft.trim()
-                    if (sent.isNotEmpty()) {
-                        vm.send(sent) {
-                            if (draft.trim() == sent) draft = ""
-                        }
-                    }
-                },
+                onClick = { vm.send(draft.trim()) },
                 enabled = draft.isNotBlank() && !state.running && !state.loading,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("전송") }

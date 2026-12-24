@@ -20,11 +20,17 @@ data class SavedState(
     val agents: Map<String, Agent> = emptyMap(),
     val last: Target? = null,
     val pending: List<Pending> = emptyList(),
+    val drafts: Map<String, String> = emptyMap(), // chatKey -> 쓰던 문장
     val returnPackage: String = "",
     val returnAction: String = "",
 )
 
 fun agentKey(pc: String, project: String): String = "$pc\u0000$project"
+
+fun chatKey(t: Target): String = listOf(t.pc, t.cwd, t.agent.name, t.sessionId).joinToString("\u0000")
+
+fun SavedState.withDraft(key: String, text: String): SavedState =
+    copy(drafts = if (text.isEmpty()) drafts - key else drafts + (key to text))
 
 fun SavedState.toJson(): String = JSONObject().apply {
     put("pcs", JSONArray().apply {
@@ -41,6 +47,7 @@ fun SavedState.toJson(): String = JSONObject().apply {
             put("prompt", p.prompt)
         })
     })
+    put("drafts", JSONObject(drafts))
     put("returnPackage", returnPackage)
     put("returnAction", returnAction)
 }.toString()
@@ -104,11 +111,17 @@ fun savedStateFrom(json: String, tokens: Map<String, String>): SavedState {
                 Pending(o.getString("jobId"), targetFrom(t), o.getString("prompt"))
             }
         }
+        val drafts = when (val v = raw(root, "drafts")) {
+            null, JSONObject.NULL -> emptyMap()
+            !is JSONObject -> throw JSONException("drafts")
+            else -> v.keys().asSequence().associateWith { v.getString(it) }
+        }
         SavedState(
             pcs = pcs,
             agents = agents,
             last = last,
             pending = pending,
+            drafts = drafts,
             returnPackage = stringField(root, "returnPackage"),
             returnAction = stringField(root, "returnAction"),
         )
