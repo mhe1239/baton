@@ -52,6 +52,21 @@ class ChatTest {
         assertEquals(2, withPending(listOf(Turn("a\r\nb", "x")), pending("a\nb\nc")).size)
     }
 
+    @Test fun repeatedPromptIsNotTheOldTurn() {
+        val old = Turn("go on", "old", "m1")
+        val p = pending("go on").copy(after = "m1")
+        assertEquals(listOf(old, Turn("go on", "")), withPending(listOf(old), p))
+        val both = listOf(old, Turn("go on", "", "m2"))
+        assertEquals(both, withPending(both, p))
+    }
+
+    @Test fun unknownIdsCompareTextOnly() {
+        val h = listOf(Turn("go on", "old", "m1"))
+        assertEquals(h, withPending(h, pending("go on")))
+        val noId = listOf(Turn("go on", "old"))
+        assertEquals(noId, withPending(noId, pending("go on").copy(after = "m1")))
+    }
+
     @Test fun agentKeyIsPerPcAndProject() {
         assertEquals(3, setOf(agentKey("a", "C:\\x"), agentKey("b", "C:\\x"), agentKey("a", "C:\\y")).size)
     }

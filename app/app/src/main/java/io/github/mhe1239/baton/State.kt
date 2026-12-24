@@ -13,7 +13,7 @@ data class Target(
     val title: String,
 )
 
-data class Pending(val jobId: String, val target: Target, val prompt: String)
+data class Pending(val jobId: String, val target: Target, val prompt: String, val after: String = "")
 
 data class SavedState(
     val pcs: List<Pc> = emptyList(),
@@ -45,6 +45,7 @@ fun SavedState.toJson(): String = JSONObject().apply {
             put("jobId", p.jobId)
             put("target", p.target.toJson())
             put("prompt", p.prompt)
+            put("after", p.after)
         })
     })
     put("drafts", JSONObject(drafts))
@@ -108,7 +109,7 @@ fun savedStateFrom(json: String, tokens: Map<String, String>): SavedState {
                 if (o !is JSONObject) throw JSONException("pending")
                 val t = o.get("target")
                 if (t !is JSONObject) throw JSONException("target")
-                Pending(o.getString("jobId"), targetFrom(t), o.getString("prompt"))
+                Pending(o.getString("jobId"), targetFrom(t), o.getString("prompt"), stringField(o, "after"))
             }
         }
         val drafts = when (val v = raw(root, "drafts")) {
@@ -137,8 +138,12 @@ fun samePrompt(recorded: String, prompt: String): Boolean {
     return r == p || (recorded.codePointCount(0, recorded.length) == 4000 && p.startsWith(r))
 }
 
+/** turn이 이번에 보낸 질문인가. 문장이 같아도 전송 전부터 있던 질문이면 아니다. */
+fun isPendingTurn(turn: Turn, pending: Pending): Boolean =
+    samePrompt(turn.user, pending.prompt) && (turn.id.isEmpty() || turn.id != pending.after)
+
 fun withPending(history: List<Turn>, pending: Pending?): List<Turn> {
     if (pending == null) return history
-    if (history.lastOrNull()?.let { samePrompt(it.user, pending.prompt) } == true) return history
+    if (history.lastOrNull()?.let { isPendingTurn(it, pending) } == true) return history
     return history + Turn(pending.prompt, "")
 }
