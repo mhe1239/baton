@@ -36,7 +36,9 @@ class WorkerApiTest {
                     val req = input.readNBytes(headers["content-length"]?.toInt() ?: 0).decodeToString()
                     seen += Triple(lines[0].substringBeforeLast(' '), headers["x-token"], req)
                     val out = body.toByteArray()
-                    c.getOutputStream().write("HTTP/1.1 $code X\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray() + out)
+                    // 실제 worker(FastAPI)는 JSON이 아닌 본문을 토큰 검사보다 먼저 422로 거절한다
+                    val json = lines[0].startsWith("GET") || headers["content-type"] == "application/json"
+                    c.getOutputStream().write("HTTP/1.1 ${if (json) code else 422} X\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray() + out)
                 }
             }
         }

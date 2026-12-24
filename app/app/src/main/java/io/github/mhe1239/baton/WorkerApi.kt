@@ -29,6 +29,7 @@ class WorkerApi(private val pc: Pc) : Worker {
                 conn.setRequestProperty("x-token", pc.token)
                 if (bytes != null) {
                     conn.doOutput = true
+                    conn.setRequestProperty("content-type", "application/json")
                     conn.setFixedLengthStreamingMode(bytes.size)
                 }
                 if (submit) conn.connect()
