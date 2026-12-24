@@ -17,40 +17,42 @@ class WorkerApi(private val pc: Pc) : Worker {
         path: String,
         body: JSONObject?,
         submit: Boolean = false,
-    ): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
-        val conn = URL(pc.url + path).openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = method
-            conn.connectTimeout = 5000
-            conn.readTimeout = 30000
-            conn.setRequestProperty("x-token", pc.token)
-            if (bytes != null) {
-                conn.doOutput = true
-                conn.setFixedLengthStreamingMode(bytes.size)
-            }
-            var connected = false
-            if (submit) {
-                conn.connect()
-                connected = true
-            }
+    ): Pair<Int, String> {
+        if (pc.token.isEmpty() || pc.token.any { it.code !in 0x21..0x7E }) throw AuthException()
+        return withContext(Dispatchers.IO) {
+            val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
+            val conn = URL(pc.url + path).openConnection() as HttpURLConnection
             try {
-                if (bytes != null) conn.outputStream.use { it.write(bytes) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
-                code to text
-            } catch (e: IOException) {
-                if (submit && connected && e !is AuthException) throw UnknownDelivery(e)
-                throw e
+                conn.requestMethod = method
+                conn.connectTimeout = 5000
+                conn.readTimeout = 30000
+                conn.setRequestProperty("x-token", pc.token)
+                if (bytes != null) {
+                    conn.doOutput = true
+                    conn.setFixedLengthStreamingMode(bytes.size)
+                }
+                if (submit) conn.connect()
+                try {
+                    if (bytes != null) conn.outputStream.use { it.write(bytes) }
+                    val code = conn.responseCode
+                    val text = if (code in 200..299) {
+                        conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                    } else {
+                        ""
+                    }
+                    code to text
+                } catch (e: IOException) {
+                    if (submit && e !is AuthException) throw UnknownDelivery(e)
+                    throw e
+                }
+            } finally {
+                conn.disconnect()
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
-    private suspend fun post(path: String, body: JSONObject, submit: Boolean = false): JSONObject {
-        val (code, text) = request("POST", path, body, submit)
+    private suspend fun post(path: String, body: JSONObject): JSONObject {
+        val (code, text) = request("POST", path, body)
         if (code == 403) throw AuthException()
         if (code != 200) throw IOException("HTTP $code")
         return try {
@@ -124,7 +126,8 @@ class WorkerApi(private val pc: Pc) : Worker {
     }
 
     override suspend fun submit(prompt: String, cwd: String, sessionId: String, agent: Agent): Submit {
-        val o = post(
+        val (code, text) = request(
+            "POST",
             "/jobs",
             JSONObject()
                 .put("prompt", prompt)
@@ -133,12 +136,23 @@ class WorkerApi(private val pc: Pc) : Worker {
                 .put("agent", agent.name),
             submit = true,
         )
-        return parse {
-            if (o.getBoolean("ok")) {
-                Submit.Started(o.getString("job_id"))
-            } else {
-                Submit.Rejected(o.getString("output"), o.optBoolean("busy", false))
+        if (code == 403) throw AuthException()
+        if (code != 200) throw UnknownDelivery(IOException("HTTP $code"))
+        val o = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            throw UnknownDelivery(IOException("bad response"))
+        }
+        return try {
+            parse {
+                if (o.getBoolean("ok")) {
+                    Submit.Started(o.getString("job_id"))
+                } else {
+                    Submit.Rejected(o.getString("output"), o.optBoolean("busy", false))
+                }
             }
+        } catch (e: IOException) {
+            throw UnknownDelivery(e)
         }
     }
 
