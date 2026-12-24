@@ -10,11 +10,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private const val MSG_CONNECT = "PC에 연결할 수 없습니다"
+private const val MSG_NO_TAILSCALE = "Tailscale에 연결되지 않아 보내지 않았습니다"
 private const val MSG_AUTH = "토큰이 맞지 않습니다. 설정을 확인하세요"
 private const val MSG_UNKNOWN_DELIVERY = "전송됐는지 알 수 없습니다. 새로고침해 확인하세요"
 private const val MSG_UNKNOWN_DELIVERY_NEW = "전송됐는지 알 수 없습니다. 다시 보내기 전에 뒤로 가서 세션 목록을 확인하세요"
 private const val MSG_LOST_HISTORY = "작업 기록이 사라져 지난 대화를 다시 불러왔습니다"
 private const val MSG_LOST_NEW = "작업 기록이 사라졌습니다. 세션 목록에서 확인하세요"
+
+private fun connectMessage(e: IOException) = if (e is NoTailscaleException) MSG_NO_TAILSCALE else MSG_CONNECT
 
 private data class InFlight(val target: Target, val prompt: String)
 
@@ -134,7 +137,7 @@ class BatonViewModel(
                         attempts++
                         val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
                         if (attempts >= 8 || elapsedMs >= retryForMs) {
-                            if (loadToken == token) emit(_state.value.copy(message = MSG_CONNECT))
+                            if (loadToken == token) emit(_state.value.copy(message = connectMessage(e)))
                             break
                         }
                         delay(retryMs)
@@ -313,7 +316,7 @@ class BatonViewModel(
             } catch (e: AuthException) {
                 error = MSG_AUTH
             } catch (e: IOException) {
-                error = MSG_CONNECT
+                error = connectMessage(e)
             }
             inFlight.remove(flight)
             val r = result

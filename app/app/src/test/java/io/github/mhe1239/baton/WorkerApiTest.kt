@@ -42,7 +42,7 @@ class WorkerApiTest {
                 }
             }
         }
-        return WorkerApi(Pc("p", "http://127.0.0.1:${s.localPort}", "tok"))
+        return WorkerApi(Pc("p", "http://127.0.0.1:${s.localPort}", "tok")) { it.openConnection() }
     }
 
     @Test fun normalizeUrlAcceptsTailscaleOnly() {
@@ -55,6 +55,18 @@ class WorkerApiTest {
             "http://evilts.net", "http://100.64.0.1@evil.com", "http://100.64.0.999", "ftp://100.64.0.1",
             "http://100.64.0.1:8090/path", "http://100.64.0.1:99999", "not a url",
         )) assertNull(bad, normalizeUrl(bad))
+    }
+
+    @Test fun onlyVpnWithTailscaleAddressIsTailscale() {
+        assertTrue(isTailscaleNetwork(isVpn = true, listOf("fd7a:115c:a1e0::1", "100.101.2.3")))
+        assertFalse(isTailscaleNetwork(isVpn = true, listOf("10.2.0.2"))) // Proton
+        assertFalse(isTailscaleNetwork(isVpn = false, listOf("100.101.2.3"))) // 통신사 CGNAT도 같은 대역을 쓴다
+        assertFalse(isTailscaleNetwork(isVpn = true, emptyList()))
+    }
+
+    @Test fun submitWithoutTailscaleIsNotUnknownDelivery() {
+        val api = WorkerApi(Pc("p", "http://100.64.0.1:8090", "tok")) { throw NoTailscaleException() }
+        assertThrows(NoTailscaleException::class.java) { runBlocking { api.submit("p", "c", "new", Agent.claude) } }
     }
 
     @Test fun baseNameHandlesBothSlashes() {
@@ -101,7 +113,7 @@ class WorkerApiTest {
                 }
             }
         }
-        val api = WorkerApi(Pc("p", "http://127.0.0.1:${socket.localPort}", "tok"))
+        val api = WorkerApi(Pc("p", "http://127.0.0.1:${socket.localPort}", "tok")) { it.openConnection() }
         assertThrows(UnknownDelivery::class.java) { runBlocking { api.submit("p", "c", "new", Agent.claude) } }
         Thread.sleep(500)
         socket.close()
@@ -110,7 +122,7 @@ class WorkerApiTest {
 
     @Test fun submitConnectionRefusedIsPlainIOException() {
         val port = ServerSocket(0).use { it.localPort }
-        val api = WorkerApi(Pc("p", "http://127.0.0.1:$port", "tok"))
+        val api = WorkerApi(Pc("p", "http://127.0.0.1:$port", "tok")) { it.openConnection() }
         val e = assertThrows(IOException::class.java) { runBlocking { api.submit("p", "c", "new", Agent.claude) } }
         assertFalse(e is UnknownDelivery)
     }
@@ -181,7 +193,7 @@ class WorkerApiTest {
 
     @Test fun tokenThatCannotBeAHeaderIsAuthError() {
         for (bad in listOf("a\nb", "토큰", "")) {
-            val e = assertThrows(AuthException::class.java) { runBlocking { WorkerApi(Pc("p", "http://127.0.0.1:1", bad)).projects() } }
+            val e = assertThrows(AuthException::class.java) { runBlocking { WorkerApi(Pc("p", "http://127.0.0.1:1", bad)) { it.openConnection() }.projects() } }
             assertFalse(bad.isNotEmpty() && e.toString().contains(bad))
         }
     }

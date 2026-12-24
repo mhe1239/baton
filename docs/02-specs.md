@@ -60,6 +60,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
   - 이 intent는 공식 문서에 없다. Tailscale 업데이트로 동작하지 않게 되면 2안으로 간다.
 - 2안: Tailscale Funnel로 worker를 공개하고 x-token(256비트 무작위)만으로 막는다. 인증 실패 반복 시 잠시 차단한다.
 - Tailscale 주소는 http로 접속한다 (앱에서 해당 주소에 cleartext 허용).
+  - 토큰이 평문이므로 앱의 현재 네트워크가 Tailscale(VPN이면서 자기 주소가 100.64.0.0/10)일 때만 보내고, 연결을 그 네트워크에 묶는다. 아니면 아무것도 보내지 않는다. 같은 대역을 쓰는 다른 VPN은 구분하지 못한다. https 주소는 검사하지 않는다.
 
 ## 에이전트별 차이
 

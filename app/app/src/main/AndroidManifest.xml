@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- 보이지 않는 패키지에는 broadcast가 가지 않는다. 복귀 VPN은 사용자가 정하므로 실행 가능한 앱 전체를 연다 -->
     <queries>

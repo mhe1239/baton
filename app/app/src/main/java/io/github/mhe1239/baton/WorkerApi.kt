@@ -3,6 +3,7 @@ package io.github.mhe1239.baton
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -11,7 +12,7 @@ import org.json.JSONObject
 fun baseName(path: String): String =
     path.trimEnd('\\', '/').substringAfterLast('/').substringAfterLast('\\')
 
-class WorkerApi(private val pc: Pc) : Worker {
+class WorkerApi(private val pc: Pc, private val open: (URL) -> URLConnection) : Worker {
     private suspend fun request(
         method: String,
         path: String,
@@ -21,7 +22,7 @@ class WorkerApi(private val pc: Pc) : Worker {
         if (pc.token.isEmpty() || pc.token.any { it.code !in 0x21..0x7E }) throw AuthException()
         return withContext(Dispatchers.IO) {
             val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
-            val conn = URL(pc.url + path).openConnection() as HttpURLConnection
+            val conn = open(URL(pc.url + path)) as HttpURLConnection
             try {
                 conn.requestMethod = method
                 conn.connectTimeout = 5000

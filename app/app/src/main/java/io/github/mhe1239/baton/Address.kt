@@ -11,6 +11,10 @@ private fun isTailscaleHost(host: String): Boolean {
     return p.all { it <= 255 } && p[0] == 100 && p[1] in 64..127
 }
 
+/** 이 네트워크가 Tailscale인가. 다른 VPN과는 자기 주소의 대역(100.64.0.0/10)으로 구분한다. */
+fun isTailscaleNetwork(isVpn: Boolean, addresses: List<String>): Boolean =
+    isVpn && addresses.any(::isTailscaleHost)
+
 /** worker 주소를 정리한다. 토큰이 평문으로 나가지 않게 http는 Tailscale 주소만 허용하고, 허용하지 않는 주소는 null. */
 fun normalizeUrl(input: String): String? {
     val raw = input.trim().trimEnd('/')

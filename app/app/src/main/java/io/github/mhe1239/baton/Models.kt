@@ -23,6 +23,9 @@ sealed interface JobState {
 
 class AuthException : IOException("unauthorized")
 
+/** http 주소인데 지금 네트워크가 Tailscale이 아니라서 아무것도 보내지 않음. */
+class NoTailscaleException : IOException("no tailscale")
+
 /** 요청이 worker에 닿았는지 알 수 없음. 다시 보내면 두 번 실행될 수 있다. */
 class UnknownDelivery(cause: IOException) : IOException(cause)
 

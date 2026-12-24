@@ -3,6 +3,10 @@ package io.github.mhe1239.baton
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.net.URL
+import java.net.URLConnection
 
 /** 화면 회전으로 Activity가 다시 만들어지는 것과 실제로 앱을 드나드는 것을 구분한다. */
 class ForegroundGate {
@@ -25,6 +29,17 @@ fun connectTailscale(context: Context) {
             .setComponent(ComponentName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"))
             .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES),
     )
+}
+
+/** http는 토큰이 평문이므로 지금 네트워크가 Tailscale일 때만, 그 네트워크에 묶어서 연다. 그래야 확인 뒤에 VPN이 끊겨도 Wi-Fi로 새지 않는다. */
+fun openViaTailscale(context: Context, url: URL): URLConnection {
+    if (url.protocol == "https") return url.openConnection()
+    val cm = context.getSystemService(ConnectivityManager::class.java)
+    val network = cm.activeNetwork ?: throw NoTailscaleException()
+    val isVpn = cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    val addresses = cm.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { it.address.hostAddress }
+    if (!isTailscaleNetwork(isVpn, addresses)) throw NoTailscaleException()
+    return network.openConnection(url)
 }
 
 fun returnVpn(context: Context, pkg: String, action: String) {

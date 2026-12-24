@@ -346,6 +346,18 @@ class BatonViewModelTest {
         }
     }
 
+    @Test fun missingTailscaleIsNamed() {
+        w.projects = { if (w.projectCalls <= 8) throw NoTailscaleException() else listOf(P) to Agent.jcode }
+        run { vm ->
+            vm.until("list message") { it.message == "Tailscale에 연결되지 않아 보내지 않았습니다" && !it.loading }
+            assertEquals(8, w.projectCalls)
+            vm.refresh(); vm.toSessions(); vm.open("s1")
+            w.submit = { throw NoTailscaleException() }
+            vm.send("q")
+            vm.until("submit message") { it.message == "Tailscale에 연결되지 않아 보내지 않았습니다" && !it.running }
+        }
+    }
+
     @Test fun slowFailuresGiveUpByTime() {
         retryForMs = 50
         w.projects = { delay(30); throw IOException("timeout") }

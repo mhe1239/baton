@@ -11,7 +11,7 @@ import androidx.lifecycle.viewModelScope
 
 class BatonHolder(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
-    val vm = BatonViewModel(store::load, store::save, { WorkerApi(it) }, viewModelScope)
+    val vm = BatonViewModel(store::load, store::save, { pc -> WorkerApi(pc) { openViaTailscale(app, it) } }, viewModelScope)
 }
 
 class MainActivity : ComponentActivity() {
