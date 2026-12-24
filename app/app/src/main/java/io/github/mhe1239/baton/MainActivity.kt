@@ -26,11 +26,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (gate.onStart()) connectTailscale(this)
         holder.vm.onForeground()
     }
 
     override fun onStop() {
         holder.vm.onBackground()
+        if (gate.onStop(isChangingConfigurations)) {
+            holder.vm.state.value.saved.let { returnVpn(this, it.returnPackage, it.returnAction) }
+        }
         super.onStop()
+    }
+
+    private companion object {
+        val gate = ForegroundGate() // 회전으로 Activity가 바뀌어도 유지
     }
 }

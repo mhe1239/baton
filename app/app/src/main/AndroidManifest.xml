@@ -1,6 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 보이지 않는 패키지에는 broadcast가 가지 않는다. 복귀 VPN은 사용자가 정하므로 실행 가능한 앱 전체를 연다 -->
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- cleartext: Tailscale IP 대역은 network security config로 지정할 수 없어 normalizeUrl이 검사한다 -->
     <application
         android:allowBackup="false"
