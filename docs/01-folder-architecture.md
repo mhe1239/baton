@@ -17,4 +17,4 @@ baton/
    └─ reports/                    작업 보고서 (_template.md)
 ```
 
-2단계에서 `hub/`(Hub + PWA)를 추가하고 이 문서를 갱신한다.
+2단계에서 `app/`(안드로이드 앱, Kotlin)을 추가하고 이 문서를 갱신한다. Hub는 두지 않는다.
