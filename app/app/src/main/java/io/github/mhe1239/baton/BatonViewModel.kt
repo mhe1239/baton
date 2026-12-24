@@ -272,7 +272,7 @@ class BatonViewModel(
             emit(st.copy(saved = ns))
             return
         }
-        emit(st.copy(saved = ns, target = t.copy(agent = a)))
+        emit(st.copy(saved = ns, target = t.copy(agent = a), sessions = emptyList()))
         loadSessions()
     }
 

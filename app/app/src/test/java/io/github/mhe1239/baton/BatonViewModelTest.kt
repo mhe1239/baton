@@ -26,6 +26,7 @@ private class FakeWorker : Worker {
     var projects: suspend () -> Pair<List<String>, Agent> = { listOf(P) to Agent.jcode }
     val submitted = mutableListOf<String>() // sessionId
     val sessionAgents = mutableListOf<Agent>()
+    var sessionsError: IOException? = null
     var jobCalls = 0
     var historyCalls = 0
     var projectCalls = 0
@@ -33,6 +34,7 @@ private class FakeWorker : Worker {
     override suspend fun worktrees(cwd: String) = worktrees
     override suspend fun sessions(cwd: String, agent: Agent): List<Session> {
         sessionAgents += agent
+        sessionsError?.let { throw it }
         return listOf(Session("s1", "t", "one", ""), Session("s2", "t", "two", ""))
     }
     override suspend fun history(cwd: String, sessionId: String, agent: Agent): List<Turn> { historyCalls++; return history(sessionId) }
@@ -93,6 +95,14 @@ class BatonViewModelTest {
         vm.until("reloaded") { w.sessionAgents.last() == Agent.claude && !it.loading }
         assertEquals(Agent.claude, vm.state.value.target!!.agent)
         assertEquals(Agent.claude, saved.agents[agentKey("note", P)])
+    }
+
+    @Test fun failedAgentSwitchShowsNoSessionsOfOldAgent() = run { vm ->
+        vm.toSessions()
+        w.sessionsError = IOException("x")
+        vm.setAgent(Agent.claude)
+        vm.until("gave up") { it.message != null && !it.loading }
+        assertTrue(vm.state.value.sessions.isEmpty())
     }
 
     @Test fun backWalksUp() = run { vm ->
