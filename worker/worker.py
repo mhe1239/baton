@@ -205,6 +205,25 @@ def list_jcode_sessions(cwd: str | None, limit: int = 10) -> list[dict]:
     return [info for _, info in kept[:limit]]
 
 
+def main_repo(path: str) -> str:
+    """작업 트리 경로면 .git 파일에서 본 저장소 경로를 찾아 반환, 아니면 그대로."""
+    git = Path(path) / ".git"
+    if git.is_dir():
+        return path
+    if not git.is_file():
+        return path
+    try:
+        first = git.read_text(encoding="utf-8", errors="replace").splitlines()[0] if git.stat().st_size else ""
+    except Exception:
+        return path
+    if not first.startswith("gitdir: "):
+        return path
+    g = Path(first[len("gitdir: "):].strip())
+    if g.parent.name == "worktrees" and g.parent.parent.name == ".git":
+        return str(g.parent.parent.parent)
+    return path
+
+
 def list_projects(limit: int = 15) -> list[str]:
     """최근 세션 파일의 cwd 중 git 저장소인 폴더를 최신 mtime 순으로."""
     try:
@@ -235,7 +254,7 @@ def list_projects(limit: int = 15) -> list[str]:
             continue
         p = Path(cwd)
         if p.is_dir() and (p / ".git").exists():  # worktree는 .git이 파일
-            found.append((f.stat().st_mtime, cwd))
+            found.append((f.stat().st_mtime, main_repo(cwd)))
     for f in JCODE_DIR.glob("*.json"):
         try:
             mtime = f.stat().st_mtime
@@ -250,7 +269,7 @@ def list_projects(limit: int = 15) -> list[str]:
             continue
         p = Path(cwd)
         if p.is_dir() and (p / ".git").exists():
-            found.append((mtime, cwd))
+            found.append((mtime, main_repo(cwd)))
     found.sort(key=lambda x: x[0], reverse=True)
     out = []
     for _, cwd in found:
@@ -294,7 +313,46 @@ class Empty(BaseModel):
 def projects(e: Empty | None = None, x_token: str = Header(default="")):
     if x_token != SECRET_TOKEN:
         raise HTTPException(status_code=403, detail="Unauthorized")
-    return {"projects": list_projects()}
+    return {"projects": list_projects(), "agent": AGENT}
+
+
+def list_worktrees(cwd: str) -> list[dict]:
+    git = shutil.which("git") or "git"
+    try:
+        result = run_proc([git, "-C", cwd, "worktree", "list", "--porcelain"], stdin=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        return []
+    if result.returncode != 0:
+        return []
+    out = []
+    path = None
+    branch = ""
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("worktree "):
+            if path is not None and inside_root(path):
+                out.append({"path": path, "branch": branch})
+            path = line[len("worktree "):]
+            branch = ""
+        elif line.startswith("branch refs/heads/"):
+            branch = line[len("branch refs/heads/"):]
+        elif line.strip() == "detached":
+            branch = ""
+    if path is not None and inside_root(path):
+        out.append({"path": path, "branch": branch})
+    return out
+
+
+class CwdReq(BaseModel):
+    cwd: str
+
+
+@app.post("/worktrees")
+def worktrees(b: CwdReq, x_token: str = Header(default="")):
+    if x_token != SECRET_TOKEN:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    if not inside_root(b.cwd):
+        return {"worktrees": []}
+    return {"worktrees": list_worktrees(b.cwd)}
 
 class Task(BaseModel):
     prompt: str
