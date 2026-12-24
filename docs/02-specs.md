@@ -27,7 +27,7 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 - 그 외 `/` 텍스트는 에이전트에 그대로 넘긴다. jcode는 `/compact` 등을 일반 텍스트로 받으므로 화면에서 안내한다.
 
 ## 에이전트 선택
-- 에이전트는 **PC + 프로젝트** 단위로 설정한다. PC 전체에 적용되는 `.env.bot`의 `AGENT`를 대체한다.
+- 에이전트는 **PC + 프로젝트** 단위로 설정한다. 매핑은 Hub가 들고, worker 요청(`/run`, `/sessions`)의 `agent` 필드(`claude`|`jcode`)로 넘긴다. 필드가 없으면 worker `.env.bot`의 `AGENT`(기본 claude)를 쓴다.
 - 예: note PC의 `knu-academic-chatbot`은 jcode, 나머지는 claude
 
 ## 에이전트별 차이
@@ -47,14 +47,18 @@ Telegram 봇(`knu-academic-chatbot/tg_bot.py`)의 한계를 대체한다.
 
 ## 동시성
 - 같은 세션에 두 실행이 동시에 돌면 한쪽 대화가 기록에서 사라진다 (jcode에서 확인, claude도 같다고 가정).
-- worker는 세션 ID별 잠금을 건다. 실행 중이면 바로 "실행 중"을 돌려준다.
+- worker는 `에이전트:세션 ID`별 잠금을 건다. 실행 중이면 바로 `{"ok": false, "busy": true, "output": "이 세션은 이미 실행 중입니다"}`를 돌려준다. 세션 ID가 없는 요청은 그 폴더의 최근 세션 ID로 바꾼 뒤 잠근다.
+- 세션 ID가 없거나 `new`인 요청은 실행 동안 `에이전트:폴더` 잠금도 잡는다. `new`가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받는 것을 막는다 (`"이 폴더에서 이미 실행 중입니다"`).
+- 시간 초과(30분) 때는 프로세스 트리 전체를 종료한다 (`taskkill /T /F`). `claude.CMD` → node 자식이 남아 세션을 계속 쓰지 않게 하기 위해서다.
+- 잠금은 worker 프로세스 메모리에만 있다. uvicorn은 worker 1개로 띄운다. PC 앞에서 같은 세션을 직접 여는 경우는 막지 못한다.
 - 서로 다른 세션은 동시에 실행해도 된다 (워크트리 병렬 작업).
 
 ## 보안
 - jcode는 승인 없이 파일 쓰기와 셸 실행까지 하므로, 폰에서 온 명령은 그대로 실행된다고 본다.
 - 접속 경로는 Tailscale로만 열고, worker 토큰 인증(`x-token`)을 유지한다.
-- 작업 폴더는 프로젝트 루트(`ROOT`) 아래로만 제한한다.
-- 명령 주입 방지: claude는 stdin으로, jcode는 `.exe`에 인자 리스트로 넘긴다 (cmd 해석 없음).
+- 작업 폴더는 `ROOT` 아래로만 제한한다 (`/run`, `/ls`). `ROOT`는 환경 변수 `PROJECTS_ROOT`, 없으면 jclaude-rc가 있는 폴더다. jcode `--resume`은 세션의 원래 폴더에서 실행되므로 이 제한을 받지 않는다.
+- 명령 주입 방지: claude는 stdin으로, jcode는 `.exe`에 인자 리스트로 넘긴다. `which("jcode")`가 `.exe`가 아니면(.cmd/.bat shim) 거절한다. 세션 ID는 `fullmatch`로 검사한다 (끝의 `\n` 차단).
+- `ROOT` 제한은 실수 방지용이지 보안 경계가 아니다. jcode는 프롬프트로 어떤 셸 명령이든 실행할 수 있다. 실제 경계는 토큰과 Tailscale이다.
 
 ## 범위 밖 (지금은 만들지 않음)
 - 폰에서 권한을 하나씩 승인하는 기능

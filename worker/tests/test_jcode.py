@@ -30,8 +30,8 @@ def _fake_jcode(monkeypatch, stdout="", stderr="", returncode=0):
         calls.append((argv, kwargs))
         return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
 
-    monkeypatch.setattr(worker.shutil, "which", lambda name: name)
-    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    monkeypatch.setattr(worker.shutil, "which", lambda name: name + ".exe" if name == "jcode" else name)
+    monkeypatch.setattr(worker, "run_proc", fake_run)
     return calls
 
 
@@ -98,13 +98,13 @@ def test_run_jcode_new_and_resume(tmp_path, monkeypatch):
     calls = _fake_jcode(monkeypatch, stdout=json.dumps({"session_id": J2, "text": " hi \n"}))
 
     data = _run(prompt="안녕 & \"x\"", cwd=str(tmp_path), session_id="new", agent="jcode")
-    assert calls[0][0] == ["jcode", "run", "--json", "--", "안녕 & \"x\""]
+    assert calls[0][0] == ["jcode.exe", "run", "--json", "--", "안녕 & \"x\""]
     assert calls[0][1]["cwd"] == str(tmp_path)
     assert calls[0][1]["stdin"] == worker.subprocess.DEVNULL
     assert data == {"ok": True, "output": "hi", "cwd": str(tmp_path), "session_id": J2, "agent": "jcode"}
 
     data = _run(prompt="p", cwd=str(tmp_path), session_id=J1, agent="jcode")
-    assert calls[1][0] == ["jcode", "run", "--json", "--resume", J1, "--", "p"]
+    assert calls[1][0] == ["jcode.exe", "run", "--json", "--resume", J1, "--", "p"]
     assert data["session_id"] == J2  # 결과의 session_id 우선
 
 
@@ -117,12 +117,12 @@ def test_run_jcode_latest_session(tmp_path, monkeypatch):
     calls = _fake_jcode(monkeypatch, stdout=json.dumps({"session_id": J2, "text": "ok"}))
 
     data = _run(prompt="p", cwd=w, agent="jcode")
-    assert calls[0][0] == ["jcode", "run", "--json", "--resume", J2, "--", "p"]
+    assert calls[0][0] == ["jcode.exe", "run", "--json", "--resume", J2, "--", "p"]
     assert data["session_id"] == J2
 
     monkeypatch.setattr(worker, "JCODE_DIR", tmp_path / "empty")
     _run(prompt="p", cwd=w, agent="jcode")
-    assert calls[1][0] == ["jcode", "run", "--json", "--", "p"]
+    assert calls[1][0] == ["jcode.exe", "run", "--json", "--", "p"]
 
 
 def test_run_session_id_checked_per_agent(tmp_path, monkeypatch):
@@ -164,7 +164,7 @@ def test_run_agent_defaults_to_env(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "AGENT", "jcode")
     calls = _fake_jcode(monkeypatch, stdout=json.dumps({"session_id": J1, "text": "ok"}))
     data = _run(prompt="p", cwd=str(tmp_path), session_id="new")
-    assert calls[0][0][0] == "jcode" and data["agent"] == "jcode"
+    assert calls[0][0][0] == "jcode.exe" and data["agent"] == "jcode"
 
     data = _run(prompt="p", cwd=str(tmp_path), session_id="new", agent="claude")
     assert calls[1][0][0] == "claude" and data["agent"] == "claude"

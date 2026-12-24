@@ -1,10 +1,14 @@
 # 01. 폴더 구조
 
-현재는 설계 단계이며 코드는 없다.
+1단계(worker)까지 구현됐다.
 
 ```
 jclaude-rc/
 ├─ AGENTS.md, CLAUDE.md   작업 규약
+├─ worker/                PC마다 실행하는 FastAPI 서버 (:8090)
+│  ├─ worker.py           /ls /projects /sessions /run, claude·jcode 실행
+│  ├─ requirements.txt
+│  └─ tests/              pytest (conftest가 ROOT·jcode 폴더를 tmp로 격리)
 └─ docs/
    ├─ 01-folder-architecture.md   폴더 구조 (이 문서)
    ├─ 02-specs.md                 명세: 구조, 에이전트별 차이, 보안
@@ -13,4 +17,4 @@ jclaude-rc/
    └─ reports/                    작업 보고서 (_template.md)
 ```
 
-구현을 시작하면 `worker/`(PC별 실행기), `hub/`(Hub + PWA)를 추가하고 이 문서를 갱신한다.
+2단계에서 `hub/`(Hub + PWA)를 추가하고 이 문서를 갱신한다.

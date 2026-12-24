@@ -18,7 +18,7 @@ def _use_fake_claude(monkeypatch, stdout="", stderr="", returncode=0):
         return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
 
     monkeypatch.setattr(worker.shutil, "which", lambda _: "claude")
-    monkeypatch.setattr(worker.subprocess, "run", fake_run)
+    monkeypatch.setattr(worker, "run_proc", fake_run)
     return calls
 
 

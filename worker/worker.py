@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -18,8 +19,9 @@ SECRET_TOKEN = os.environ["SECRET_TOKEN"]  # tg_bot.py와 동일
 AGENT = os.environ.get("AGENT", "claude").strip().lower()  # 이 PC에서 프롬프트를 받을 도구: claude(기본) 또는 jcode. .env.bot의 AGENT
 if AGENT not in ("claude", "jcode"):
     AGENT = "claude"
-DEFAULT_CWD = str(Path(__file__).resolve().parent)  # 이 파일이 있는 저장소
-ROOT = Path(DEFAULT_CWD).parent  # 프로젝트 폴더들이 모인 곳: /cd 이름 검색 범위
+# 프로젝트 폴더들이 모인 곳: 작업 폴더는 이 아래로만 허용, /cd 이름 검색 범위. 기본: jclaude-rc가 있는 폴더
+ROOT = Path(os.environ.get("PROJECTS_ROOT") or Path(__file__).resolve().parents[2]).resolve()
+DEFAULT_CWD = str(ROOT)
 SKIP = {"node_modules", "__pycache__", ".venv", "venv"}
 PROJECTS_DIR = Path.home() / ".claude" / "projects"   # Claude Code session store
 APP_DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "Claude-Data" if os.environ.get("LOCALAPPDATA") else None  # Claude 데스크톱 앱 세션 기록
@@ -35,6 +37,24 @@ def _subdirs(p: Path) -> list[Path]:
         return []
 
 
+def inside_root(path: str | Path) -> bool:
+    try:
+        return Path(path).resolve().is_relative_to(ROOT)
+    except (OSError, ValueError):
+        return False
+
+
+_locks: dict = {}
+_locks_guard = threading.Lock()
+
+
+def try_lock(key: str):
+    """세션별 잠금: 같은 세션을 동시에 실행하면 대화 기록 한쪽이 사라짐(jcode에서 확인)."""
+    with _locks_guard:
+        lock = _locks.setdefault(key, threading.Lock())
+    return lock if lock.acquire(blocking=False) else None
+
+
 def browse(cwd: str | None, arg: str = "") -> dict:
     """arg: 빈 값=현재 폴더, 경로(상대·절대·..)=그 폴더, 그 외=ROOT 아래 2단계에서 이름 검색."""
     base = Path(cwd or DEFAULT_CWD)
@@ -45,6 +65,8 @@ def browse(cwd: str | None, arg: str = "") -> dict:
         if len(hits) != 1:
             return {"ok": False, "cwd": str(base), "matches": [str(h) for h in hits[:30]]}
         target = hits[0]
+    if not inside_root(target):
+        return {"ok": False, "cwd": str(base), "matches": []}
     return {"ok": True, "cwd": str(target), "dirs": [d.name for d in _subdirs(target)]}
 
 def app_titles() -> dict[str, str]:
@@ -286,35 +308,71 @@ def run_claude(task: Task, x_token: str = Header(default="")):
 
     work_dir = task.cwd or DEFAULT_CWD
     agent = task.agent or AGENT
+    if not inside_root(work_dir):
+        return {"ok": False, "output": "허용된 작업 폴더가 아님", "cwd": work_dir, "session_id": None, "agent": agent}
+    held = []
+    try:
+        if task.session_id in (None, "new"):
+            # 폴더 잠금: "new"가 만드는 세션을 뒤따른 "최근 세션" 요청이 동시에 이어받지 않게
+            lock = try_lock(f"{agent}:dir:{os.path.normcase(str(Path(work_dir).resolve()))}")
+            if lock is None:
+                return {"ok": False, "output": "이 폴더에서 이미 실행 중입니다", "cwd": work_dir, "session_id": None, "agent": agent, "busy": True}
+            held.append(lock)
+        if task.session_id is None:  # 기본: 그 폴더의 최근 세션에 이어가기
+            latest = (list_jcode_sessions if agent == "jcode" else list_sessions)(work_dir, 1)
+            task = task.model_copy(update={"session_id": latest[0]["id"] if latest else "new"})
+        sid = task.session_id
+        if sid != "new" and (SID_RE.fullmatch(sid) or JCODE_SID_RE.fullmatch(sid)):  # 잘못된 ID는 _run이 거절
+            lock = try_lock(f"{agent}:{sid}")
+            if lock is None:
+                return {"ok": False, "output": "이 세션은 이미 실행 중입니다", "cwd": work_dir, "session_id": sid, "agent": agent, "busy": True}
+            held.append(lock)
+        return _run(task, agent, work_dir)
+    finally:
+        for lock in held:
+            lock.release()
+
+
+def run_proc(argv: list[str], input: str | None = None, stdin=None, cwd: str | None = None, timeout: float = 1800):
+    """subprocess.run과 같되, 시간 초과 시 프로세스 트리 전체를 종료한다 (claude.CMD → node가 남아 세션을 계속 쓰지 않게)."""
+    p = subprocess.Popen(
+        argv, cwd=cwd, stdin=subprocess.PIPE if input is not None else stdin,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+    )
+    try:
+        out, err = p.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            p.kill()
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def _run(task: Task, agent: str, work_dir: str) -> dict:
     if agent == "jcode":
         if len(task.prompt) > 30000:
             return {"ok": False, "output": "프롬프트가 너무 깁니다 (jcode 최대 30,000자)", "cwd": work_dir, "session_id": None, "agent": "jcode"}
-        if task.session_id is not None and task.session_id != "new" and not JCODE_SID_RE.match(task.session_id):
+        if task.session_id is not None and task.session_id != "new" and not JCODE_SID_RE.fullmatch(task.session_id):
             return {"ok": False, "output": "잘못된 세션 ID", "cwd": work_dir, "session_id": None, "agent": "jcode"}
         jcode = shutil.which("jcode")
         if not jcode:
             return {"ok": False, "output": "jcode 실행 파일을 찾을 수 없음", "cwd": work_dir, "session_id": None, "agent": "jcode"}
-        if task.session_id == "new":
-            resume_id = None
-        elif task.session_id:
-            resume_id = task.session_id
-        else:
-            latest = list_jcode_sessions(work_dir, 1)
-            resume_id = latest[0]["id"] if latest else None
+        if not jcode.lower().endswith(".exe"):  # .cmd/.bat이면 프롬프트 인자가 cmd에 해석되어 명령 주입 가능
+            return {"ok": False, "output": f"jcode.exe가 아님: {jcode}", "cwd": work_dir, "session_id": None, "agent": "jcode"}
+        resume_id = None if task.session_id == "new" else task.session_id
         argv = [jcode, "run", "--json"]
         if resume_id:
             argv += ["--resume", resume_id]
         argv += ["--", task.prompt]
         try:
             # shortcut: 프롬프트를 인자로 넘겨 Windows 명령줄 한도(약 32,000자)가 있음, 더 길어지면 다른 전달 방식으로
-            result = subprocess.run(
+            result = run_proc(
                 argv,
                 stdin=subprocess.DEVNULL,
                 cwd=work_dir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=1800,  # 30분 타임아웃
             )
             try:
@@ -343,32 +401,22 @@ def run_claude(task: Task, x_token: str = Header(default="")):
             return {"ok": False, "output": "시간 초과 (30분)", "cwd": work_dir, "session_id": None, "agent": "jcode"}
         except Exception as e:
             return {"ok": False, "output": f"실행 에러: {e}", "cwd": work_dir, "session_id": None, "agent": "jcode"}
-    if task.session_id and task.session_id != "new" and not SID_RE.match(task.session_id):
+    if task.session_id and task.session_id != "new" and not SID_RE.fullmatch(task.session_id):
         return {"ok": False, "output": "잘못된 세션 ID", "cwd": work_dir, "session_id": None, "agent": agent}
     claude = shutil.which("claude")
     if not claude:
         return {"ok": False, "output": "claude 실행 파일을 찾을 수 없음", "agent": agent}
 
     argv = [claude, "-p", "--output-format", "json"]
-    if task.session_id == "new":
-        resume_id = None  # 새 대화 시작
-    elif task.session_id:
-        resume_id = task.session_id  # 지정 세션 이어가기
-    else:
-        latest = list_sessions(work_dir, 1)  # 기본: 그 폴더의 최근 세션에 이어가기
-        resume_id = latest[0]["id"] if latest else None
+    resume_id = None if task.session_id == "new" else task.session_id
     if resume_id:
         argv += ["--resume", resume_id]
     try:
         # 프롬프트는 stdin으로: claude.CMD 같은 배치 파일 인자로 넘기면 cmd 메타문자로 명령 주입 가능
-        result = subprocess.run(
+        result = run_proc(
             argv,
             input=task.prompt,
             cwd=work_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=1800,  # 30분 타임아웃
         )
         try:
