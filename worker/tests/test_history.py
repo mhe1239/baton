@@ -106,12 +106,6 @@ def test_history_missing_file_empty(session):
     assert worker.history(worker.HistoryReq(cwd=cwd, session_id=SID), x_token=TOK) == {"turns": []}
 
 
-def test_history_jcode_empty_for_now(session):
-    cwd, _ = session
-    req = worker.HistoryReq(cwd=cwd, session_id="session_fox_1_0123456789abcdef", agent="jcode")
-    assert worker.history(req, x_token=TOK) == {"turns": []}
-
-
 def test_history_bad_token_403(session):
     cwd, _ = session
     with pytest.raises(HTTPException) as e:
@@ -141,4 +135,86 @@ def test_session_preview_user_when_no_answer(session):
     cwd, write = session
     write([U("only\nquestion")])
     s = worker.sessions(worker.SessionsReq(cwd=cwd), x_token=TOK)["sessions"][0]
+    assert s["preview"] == "only question"
+
+
+# Task 5: jcode (~/.jcode/sessions/<id>.json, messages[] with role/content blocks)
+
+JSID = "session_fox_1798106577892_0123456789abcdef"
+
+
+def jm(role, *blocks, system=False):
+    m = {"id": "message_1", "role": role, "content": list(blocks), "timestamp": "2026-12-24T10:02:57Z"}
+    if system:
+        m["display_role"] = "system"
+    return m
+
+
+def T(text):
+    return {"type": "text", "text": text}
+
+
+J_TOOL_USE = {"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {}}
+J_THINK = {"type": "anthropic_thinking", "thinking": "hmm"}
+J_RESULT = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "out"}
+
+
+@pytest.fixture
+def jsession(tmp_path):
+    cwd = tmp_path / "proj"
+    cwd.mkdir(exist_ok=True)
+    worker.JCODE_DIR.mkdir(parents=True, exist_ok=True)
+
+    def write(messages, sid=JSID, updated="2026-12-24T10:00:00Z"):
+        data = {"id": sid, "title": "t", "updated_at": updated, "working_dir": str(cwd), "messages": messages}
+        (worker.JCODE_DIR / f"{sid}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    return str(cwd), write
+
+
+def test_jcode_history_pairs_and_filters(jsession):
+    cwd, write = jsession
+    write([
+        jm("user", T("<system-reminder>ctx</system-reminder>"), system=True),
+        jm("user", T("q1")),
+        jm("assistant", J_THINK, T("let me look"), J_TOOL_USE),
+        jm("user", J_RESULT, T("[Attached image associated with the preceding tool result: x.png]")),
+        jm("assistant", T("a1")),
+        jm("user", T("q2")),
+        jm("assistant", T("a2"), T("a2 final")),
+        jm("user", T("q3")),
+        jm("assistant", T("a3")),
+        jm("user", T("q4")),
+    ])
+    req = worker.HistoryReq(cwd=cwd, session_id=JSID, agent="jcode")
+    assert worker.history(req, x_token=TOK) == {"turns": [
+        {"user": "q2", "assistant": "a2 final"},
+        {"user": "q3", "assistant": "a3"},
+        {"user": "q4", "assistant": ""},
+    ]}
+
+
+def test_jcode_history_bad_id_or_missing(jsession):
+    cwd, write = jsession
+    write([jm("user", T("q1"))])
+    for sid in (JSID + "\n", "../x", "session_fox_1_00"):
+        assert worker.history(worker.HistoryReq(cwd=cwd, session_id=sid, agent="jcode"), x_token=TOK) == {"turns": []}
+    other = "session_cat_1_0123456789abcdef"
+    assert worker.history(worker.HistoryReq(cwd=cwd, session_id=other, agent="jcode"), x_token=TOK) == {"turns": []}
+
+
+def test_jcode_history_truncates_4000(jsession):
+    cwd, write = jsession
+    write([jm("user", T("q" * 5000)), jm("assistant", T("a" * 5000))])
+    turn = worker.jcode_history(JSID)[0]
+    assert len(turn["user"]) == 4000 and len(turn["assistant"]) == 4000
+
+
+def test_jcode_session_preview(jsession):
+    cwd, write = jsession
+    write([jm("user", T("question\none")), jm("assistant", T("x" * 200), J_TOOL_USE), jm("user", J_RESULT)])
+    s = worker.sessions(worker.SessionsReq(cwd=cwd, agent="jcode"), x_token=TOK)["sessions"][0]
+    assert s["preview"] == "x" * 80
+    write([jm("user", T("only\nquestion"))])
+    s = worker.sessions(worker.SessionsReq(cwd=cwd, agent="jcode"), x_token=TOK)["sessions"][0]
     assert s["preview"] == "only question"
