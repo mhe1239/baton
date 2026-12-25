@@ -1,11 +1,11 @@
 # <작업 제목>
 
-1. `C:\Creator\baton\.superpowers\loop\<name>_handoff.md`가 있으면 먼저 읽고 이어서 한다.
+1. `<저장소 경로>\.superpowers\loop\<name>_handoff.md`가 있으면 먼저 읽고 이어서 한다.
 2. 작업 폴더와 브랜치:
 3. 할 일과 검증 방법:
 
-핸드오프: `C:\Creator\baton\.superpowers\loop\<name>_handoff.md`
-결과: `C:\Creator\baton\.superpowers\loop\<name>_result.md`
+핸드오프: `<저장소 경로>\.superpowers\loop\<name>_handoff.md`
+결과: `<저장소 경로>\.superpowers\loop\<name>_result.md`
 
 ## 공통
 - `baton_loop.ps1`이 이 파일을 실행한다. 이 작업만 하고 끝낸다. 새 창이나 세션을 열지 않는다. 다음 실행은 스크립트가 한다.

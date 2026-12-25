@@ -19,9 +19,9 @@ baton/
 │     │  ├─ WorkerApi.kt, Models.kt       worker 호출과 자료형
 │     │  └─ Address.kt, VpnSwitch.kt      주소 검사, Tailscale 전환
 │     └─ test/                            JVM 단위 테스트
-├─ loop/                  야간 루프: 작업을 하나씩 headless claude로 실행 (note PC 경로 기준)
+├─ loop/                  야간 루프: 작업을 하나씩 headless claude로 실행
 │  ├─ baton_loop.ps1       작업 목록과 실행, 재시도. 프롬프트·결과·로그는 .superpowers/loop/ (git 제외)
-│  ├─ ctx_hook.py, loop_settings.json   컨텍스트 30%에서 핸드오프를 알리는 hook
+│  ├─ ctx_hook.py          컨텍스트 30%에서 핸드오프를 알리는 hook
 │  └─ prompt_template.md   작업 프롬프트 틀
 └─ docs/
    ├─ 01-folder-architecture.md   폴더 구조 (이 문서)

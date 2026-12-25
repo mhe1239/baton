@@ -25,6 +25,11 @@ function Get-Blocker($n) {
 }
 
 if (-not $DryRun) {
+    $null = New-Item -ItemType Directory -Force $dir
+    # Written here because the hook needs an absolute path, which differs per PC.
+    $cmd = 'python "' + "$PSScriptRoot\ctx_hook.py".Replace('\', '/') + '"'
+    $settings = @{ hooks = @{ PostToolUse = @(@{ matcher = '*'; hooks = @(@{ type = 'command'; command = $cmd; timeout = 20 }) }) } }
+    [IO.File]::WriteAllText("$dir\hook_settings.json", ($settings | ConvertTo-Json -Depth 6))
     # Keep the PC awake while this process lives. The screen may still turn off.
     $k = Add-Type -Name Power -Namespace Win -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
     $null = $k::SetThreadExecutionState([uint32]'0x80000001')
@@ -49,7 +54,7 @@ while ($true) {
     $runs[$n] = [int]$runs[$n] + 1
     Write-Host "=== $n (run $($runs[$n])) $(Get-Date -Format HH:mm)"
     Set-Location $next.Cwd
-    claude -p "Read $dir\${n}_prompt.md and follow it." --model opus --permission-mode auto --permission-prompts none --settings "$PSScriptRoot\loop_settings.json" | Tee-Object -FilePath "$dir\run.log" -Append
+    claude -p "Read $dir\${n}_prompt.md and follow it." --model opus --permission-mode auto --permission-prompts none --settings "$dir\hook_settings.json" | Tee-Object -FilePath "$dir\run.log" -Append
     # Usage limit or CLI error: wait and retry the same run; the handoff file carries the progress.
     if ($LASTEXITCODE -ne 0 -and -not (Get-Status $n)) {
         if (++$waits -gt $maxWaits) { Write-Host "still failing after $maxWaits waits, stopping"; exit 1 }

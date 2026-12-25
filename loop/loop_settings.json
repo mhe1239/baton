@@ -1,1 +1,0 @@
-{"hooks": {"PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python C:/Creator/baton/loop/ctx_hook.py", "timeout": 20}]}]}}
