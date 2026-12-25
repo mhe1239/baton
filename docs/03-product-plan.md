@@ -18,13 +18,13 @@
 
 ## 3단계: 전환
 - PC 3대에 worker를, 폰에 앱을 설치한 뒤 Telegram 봇 사용을 중단한다
-- 진행: note 설치함 (2026-12-25, 새 세션 잇기까지 병합한 코드로 실행 중, 앱에 note 등록 전이라 실제 토큰 연결은 미확인). rag PC 등 나머지는 아직
+- 진행: note 설치함 (2026-12-25, 새 세션 잇기까지 병합한 코드로 실행 중, 앱에 note 등록 전이라 실제 토큰 연결은 미확인). rag PC 2(knu-desktop5) 설치함 (2026-12-25, `knu-worker` 비활성, 봇은 새 로그온 작업 `knu-bot`이 띄운다). rag PC 1은 아직
 
 ### PC 한 대에 worker 설치하는 순서 (Windows, PowerShell)
 1. `worker/`에서 `python -m venv .venv` 뒤 `.venv\Scripts\python.exe -m pip install -r requirements.txt`
 2. `worker/.env.bot`을 만든다: `SECRET_TOKEN`(Telegram 봇을 계속 쓰면 옛 worker와 같은 값), `AGENT`(`claude` 또는 `jcode`). 커밋하지 않는다.
 3. 옛 worker가 있으면 `Disable-ScheduledTask knu-worker`. 이미 돌고 있으면 그 worker도 끈다 (같은 8090을 쓴다).
-   - Telegram 봇이 도는 PC는 `knu-worker`가 봇도 띄운다. 끄기 전에 봇을 따로 시작할 방법을 정한다.
+   - Telegram 봇이 도는 PC는 `knu-worker`가 봇도 띄운다. 봇만 띄우는 로그온 작업 `knu-bot`(`cmd /c .venv\Scripts\python.exe tg_bot.py > logs\bot.log 2> logs\bot.err.log`, 작업 폴더는 봇 저장소)을 먼저 등록한다. rag PC 2에 적용함.
 4. `powershell -ExecutionPolicy Bypass -File start.ps1 -Install` 뒤 `Start-ScheduledTask baton-worker`
 5. 확인: `Get-NetTCPConnection -State Listen -LocalPort 8090`이 Tailscale 주소 하나만 보이고, 토큰 없는 `POST /projects`가 403이다.
 6. 폰 앱의 설정에서 PC를 추가한다. 주소는 Tailscale 주소만 쓰면 된다 (포트 기본값 8090).
