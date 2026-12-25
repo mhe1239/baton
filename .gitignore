@@ -8,3 +8,4 @@ app/.kotlin/
 app/local.properties
 app/**/build/
 worker/logs/
+.superpowers/
