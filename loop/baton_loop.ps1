@@ -36,31 +36,52 @@ if (-not $DryRun) {
     [Console]::OutputEncoding = [Text.Encoding]::UTF8  # claude writes UTF-8; Korean garbles otherwise
 }
 
-$last = ''
-while ($true) {
-    $open = @($tasks | Where-Object { -not (Get-Status $_.Name) -and [int]$runs[$_.Name] -lt $maxRuns })
-    if (-not $open) { break }
-    $next = $null; $why = @()
-    foreach ($t in $open) {
-        $b = Get-Blocker $t.Name
-        if ($b) { $why += "$($t.Name): $b" } elseif (-not $next) { $next = $t }
-    }
-    $line = $why -join ' | '
-    if ($line -ne $last) { Write-Host "$(Get-Date -Format HH:mm) waiting  $line"; $last = $line }
-    if ($DryRun) { if ($next) { Write-Host "would run $($next.Name)" }; break }
-    if (-not $next) { Write-Host 'no task can start, stopping'; break }  # tasks run one at a time, so an unmet need stays unmet
-
-    $n = $next.Name
-    $runs[$n] = [int]$runs[$n] + 1
-    Write-Host "=== $n (run $($runs[$n])) $(Get-Date -Format HH:mm)"
-    Set-Location $next.Cwd
-    claude -p "Read $dir\${n}_prompt.md and follow it." --model opus --permission-mode auto --permission-prompts none --settings "$dir\hook_settings.json" | Tee-Object -FilePath "$dir\run.log" -Append
-    # Usage limit or CLI error: wait and retry the same run; the handoff file carries the progress.
-    if ($LASTEXITCODE -ne 0 -and -not (Get-Status $n)) {
-        if (++$waits -gt $maxWaits) { Write-Host "still failing after $maxWaits waits, stopping"; exit 1 }
-        Write-Host "claude failed, retrying in 30 min ($waits/$maxWaits)"
-        $runs[$n]--
-        Start-Sleep -Seconds 1800
-    } else { $waits = 0 }
+# Tells the user on Telegram why the loop stopped, so a night run needs no checking by hand.
+# Reads BOT_TOKEN and ALLOWED_USER_ID from the Telegram bot's .env.bot ($env:BATON_TG_ENV overrides); skipped if the file is missing.
+function Send-Telegram($text) {
+    $f = if ($env:BATON_TG_ENV) { $env:BATON_TG_ENV } else { "$(Split-Path $repo)\knu-academic-chatbot\.env.bot" }
+    if (-not (Test-Path $f)) { Write-Host "no $f, Telegram skipped"; return }
+    $kv = @{}
+    Get-Content $f | ForEach-Object { if ($_ -match '^\s*(\w+)\s*=\s*[''"]?(.*?)[''"]?\s*$') { $kv[$Matches[1]] = $Matches[2] } }
+    try { $null = Invoke-RestMethod -Method Post "https://api.telegram.org/bot$($kv.BOT_TOKEN)/sendMessage" -Body @{ chat_id = $kv.ALLOWED_USER_ID; text = $text } }
+    catch { Write-Host "Telegram failed: $($_.Exception.Message)" }  # the message has no URL, so the token is not printed
 }
-if (-not $DryRun) { foreach ($t in $tasks) { $s = Get-Status $t.Name; if (-not $s) { $s = 'UNFINISHED' }; Write-Host "$s $($t.Name)" } }
+
+$last = ''
+$reason = 'interrupted'  # kept when Ctrl+C or an error ends the loop
+$code = 0
+try {
+    while ($true) {
+        $open = @($tasks | Where-Object { -not (Get-Status $_.Name) -and [int]$runs[$_.Name] -lt $maxRuns })
+        if (-not $open) { $reason = 'all tasks ended'; break }
+        $next = $null; $why = @()
+        foreach ($t in $open) {
+            $b = Get-Blocker $t.Name
+            if ($b) { $why += "$($t.Name): $b" } elseif (-not $next) { $next = $t }
+        }
+        $line = $why -join ' | '
+        if ($line -ne $last) { Write-Host "$(Get-Date -Format HH:mm) waiting  $line"; $last = $line }
+        if ($DryRun) { if ($next) { Write-Host "would run $($next.Name)" }; break }
+        if (-not $next) { $reason = "no task can start ($line)"; Write-Host 'no task can start, stopping'; break }  # tasks run one at a time, so an unmet need stays unmet
+
+        $n = $next.Name
+        $runs[$n] = [int]$runs[$n] + 1
+        Write-Host "=== $n (run $($runs[$n])) $(Get-Date -Format HH:mm)"
+        Set-Location $next.Cwd
+        claude -p "Read $dir\${n}_prompt.md and follow it." --model opus --permission-mode auto --permission-prompts none --settings "$dir\hook_settings.json" | Tee-Object -FilePath "$dir\run.log" -Append
+        # Usage limit or CLI error: wait and retry the same run; the handoff file carries the progress.
+        if ($LASTEXITCODE -ne 0 -and -not (Get-Status $n)) {
+            if (++$waits -gt $maxWaits) { $reason = "claude still failing after $maxWaits waits"; Write-Host $reason; $code = 1; break }
+            Write-Host "claude failed, retrying in 30 min ($waits/$maxWaits)"
+            $runs[$n]--
+            Start-Sleep -Seconds 1800
+        } else { $waits = 0 }
+    }
+} finally {
+    if (-not $DryRun) {
+        $sum = foreach ($t in $tasks) { $s = Get-Status $t.Name; if (-not $s) { $s = 'UNFINISHED' }; "$s $($t.Name)" }
+        $sum | Write-Host
+        Send-Telegram ("baton loop stopped on $env:COMPUTERNAME $(Get-Date -Format 'MM-dd HH:mm'): $reason`n" + ($sum -join "`n"))
+    }
+}
+exit $code

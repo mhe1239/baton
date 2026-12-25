@@ -20,7 +20,7 @@ baton/
 │     │  └─ Address.kt, VpnSwitch.kt      주소 검사, Tailscale 전환
 │     └─ test/                            JVM 단위 테스트
 ├─ loop/                  야간 루프: 작업을 하나씩 headless claude로 실행
-│  ├─ baton_loop.ps1       작업 목록과 실행, 재시도. 프롬프트·결과·로그는 .superpowers/loop/ (git 제외)
+│  ├─ baton_loop.ps1       작업 목록과 실행, 재시도, 멈추면 Telegram 알림(봇의 .env.bot). 프롬프트·결과·로그는 .superpowers/loop/ (git 제외)
 │  ├─ ctx_hook.py          컨텍스트 30%에서 핸드오프를 알리는 hook
 │  └─ prompt_template.md   작업 프롬프트 틀
 └─ docs/
