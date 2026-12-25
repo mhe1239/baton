@@ -141,6 +141,7 @@ def test_jcode_job_returns_last_question_id(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "_run", lambda *a: {"ok": True})
     d = worker.create_job(worker.Task(prompt="p", cwd=str(tmp_path), session_id=sid, agent="jcode"), x_token=TOK)
     assert d["after"] == "message_7"
+    _wait_done(d["job_id"])  # 남은 스레드가 다음 테스트에서 진짜 _run을 부르지 않게
 
 
 def test_job_after_is_blank_without_record(tmp_path, monkeypatch):
