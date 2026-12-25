@@ -11,7 +11,7 @@
 - worker: `POST /jobs`·`GET /jobs/{id}`(기존 `/run` 유지), `/worktrees`, `/history`, `/sessions` 미리보기. 검증: pytest
 - 앱(`app/`, Kotlin): 설정(PC 목록·토큰), PC → 프로젝트 → 워크트리 → 세션 → 채팅, 에이전트 매핑, 선택 상태 저장, job 조회
 - 접속: 앱이 Tailscale `CONNECT_VPN`을 보내는지 실기 확인. 안 되면 Funnel(2안)
-- 개발은 이 PC(knu-desktop5), 빌드·설치·실기 확인은 메인 노트북 (이 PC에는 JDK·Android SDK가 없음)
+- 개발은 이 PC(knu-desktop5), 실기 확인은 메인 노트북. 이 PC에도 JDK 21(`%LOCALAPPDATA%\Programs\jdk21`)과 Android SDK·에뮬레이터(AVD `baton`)가 있어 빌드·설치·화면 확인은 여기서도 한다 (2026-12-25)
   - 흐름: 이 PC에서 커밋 → push(매번 사용자 허락) → 노트북에서 pull → 노트북의 Claude Code가 빌드·설치·오류 수정 → push → 이 PC에서 pull
   - 노트북에 JDK·Android SDK가 있어야 한다
 - jcode 세션 메시지 형식은 note PC에서 확인한다
